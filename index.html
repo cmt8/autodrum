@@ -3,19 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#0e0f11">
-  <meta name="description" content="Add adaptive drums or flip a song into a Hyperloop remix with dynamic synth bass, glitch edits and polyrhythms. Mix and export stems in your browser.">
-  <title>AutoDrum — Drum Studio</title>
-  <link rel="icon" type="image/svg+xml" href="assets/mark.svg">
+  <meta name="theme-color" content="#f7f8fb">
+  <meta name="description" content="Add drums in Adaptive, pitch up your song in Hyperpop or use Hyperloop for a dynamic synth bassline. Mix and export stems in your browser.">
+  <title>AutoDrum</title>
+  <link rel="icon" type="image/svg+xml" href="assets/nightmark.svg">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="site-head">
     <div class="wrap head-inner">
-      <div class="brand"><img src="assets/mark.svg" width="39" height="37" alt="">AutoDrum</div>
+      <img class="brand" src="assets/autodrum.svg" alt="AutoDrum">
       <nav aria-label="Track actions">
-        <button class="quiet help" id="help" aria-label="How it works"><i data-icon="help"></i><span>How it works</span></button>
-        <span class="vertical-divider"></span>
         <button class="button" id="import"><i data-icon="upload"></i><span>Import<span class="long"> audio</span></span></button>
         <button class="button primary" id="export" disabled><i data-icon="download"></i><span>Export<span class="long"> WAV</span></span></button>
       </nav>
@@ -23,56 +21,68 @@
   </header>
 
   <main class="wrap" id="studio" aria-label="Drum studio" aria-busy="true">
-    <section class="card player" aria-labelledby="track-title">
-      <div class="track-header">
-        <div class="art" id="art" aria-hidden="true"></div>
-        <div class="track-information">
-          <div class="title-line"><h1 id="track-title">After Hours</h1><span id="demo-badge">Demo</span></div>
-          <div class="metadata"><span id="format">FLAC</span><span id="rate">44.1 kHz</span><span id="channels">Stereo</span></div>
-        </div>
-        <div class="timing-area">
-          <div class="time-info">
-            <span><i data-icon="metronome"></i><b id="tempo">—</b> BPM</span>
-            <span class="meter">4/4</span>
+    <section class="player" aria-labelledby="track-title">
+      <div class="deck">
+        <button class="disc" id="disc" aria-label="Play track" title="Play">
+          <span class="art" id="art" aria-hidden="true">
+            <span class="hub"></span>
+            <svg viewBox="0 0 240 240" fill="none" stroke="#1c309d" stroke-opacity=".87" stroke-linecap="round" stroke-linejoin="round">
+              <g transform="rotate(-12 120 120)">
+                <path stroke-width="2.45" d="M136 63q4-11 11.5-32c1.5 11 4.5 23 8.5 34-8-6-15-11-28-19q13 2 37-2-14 6-29 19l-2 2"/>
+                <path stroke-width="1.9" d="M166 40l9-7m-7 12 14-3m-16 8c6 1 8 2 9 3"/>
+              </g>
+            </svg>
+          </span>
+        </button>
+        <div class="track-header">
+          <div class="track-information">
+            <div class="title-line"><h1 id="track-title">After Hours</h1><span id="demo-badge">Demo</span></div>
+            <div class="metadata"><span id="format">FLAC</span><span id="rate">44.1 kHz</span><span id="channels">Stereo</span></div>
           </div>
-          <button id="timing" class="button small" aria-label="Adjust timing"><i data-icon="sliders"></i><span>Timing</span></button>
+          <div class="timing-area">
+            <div class="time-info">
+              <span><b id="tempo">—</b> BPM</span>
+              <span class="meter">4/4</span>
+            </div>
+            <button id="timing" class="button small" aria-label="Adjust timing"><i data-icon="sliders"></i><span>Timing</span></button>
+          </div>
         </div>
-      </div>
-      <div id="advice" hidden><i data-icon="info"></i><span></span><button>Adjust timing</button></div>
-      <div id="timeline" role="slider" tabindex="0" aria-label="Song position" aria-valuemin="0" aria-valuemax="32" aria-valuenow="0" aria-valuetext="0:00 of 0:32">
-        <canvas id="waveform" aria-hidden="true"></canvas>
-        <div id="cursor" aria-hidden="true"></div>
-        <div id="hover-time" aria-hidden="true" hidden></div>
-        <div id="start-status" role="status">Loading the demo…</div>
-      </div>
-      <div class="transport">
-        <div id="processing" role="status"></div>
-        <div class="playback">
-          <button class="icon" id="rewind" aria-label="Back to start" title="Back to start (Home)"><i data-icon="rewind"></i></button>
-          <button class="play" id="play" aria-label="Play" title="Play (Space)"><i data-icon="play"></i></button>
-          <button class="icon" id="loop" aria-label="Loop track" aria-pressed="false" title="Loop track (L)"><i data-icon="repeat"></i></button>
-          <div class="readout"><span id="elapsed">0:00</span><span class="slash">/</span><span id="duration">0:32</span></div>
+        <div id="advice" hidden><i data-icon="info"></i><span></span><button>Adjust timing</button></div>
+        <div id="timeline" role="slider" tabindex="0" aria-label="Song position" aria-valuemin="0" aria-valuemax="32" aria-valuenow="0" aria-valuetext="0:00 of 0:32">
+          <canvas id="waveform" aria-hidden="true"></canvas>
+          <div id="cursor" aria-hidden="true"></div>
+          <div id="hover-time" aria-hidden="true" hidden></div>
+          <div id="start-status" role="status">Loading the demo…</div>
         </div>
-        <div class="switcher" role="group" aria-label="Listen to">
-          <button data-mode="original" aria-pressed="false" title="Original (1)">Original</button>
-          <button data-mode="enhanced" aria-pressed="true" title="Enhanced (2)"><i data-icon="wave"></i>Enhanced</button>
-          <button data-mode="drums" aria-pressed="false" title="Drums only (3)">Drums only</button>
-          <button data-mode="bass" id="bass-solo" aria-pressed="false" title="Bass only (4)" hidden>Bass only</button>
-        </div>
-        <div class="monitor">
-          <button class="icon" id="mute" title="Mute playback (M)" aria-label="Mute playback" aria-pressed="false"><i data-icon="volume"></i></button>
-          <input type="range" min="0" max="100" value="80" id="monitor" aria-label="Playback volume">
+        <div class="transport">
+          <div id="processing" role="status"></div>
+          <div class="playback">
+            <button class="icon" id="rewind" aria-label="Back to start" title="Back to start (Home)"><i data-icon="rewind"></i></button>
+            <button class="play" id="play" aria-label="Play" title="Play (Space)"><i data-icon="play"></i></button>
+            <button class="icon" id="loop" aria-label="Loop track" aria-pressed="false" title="Loop track (L)"><i data-icon="repeat"></i></button>
+            <div class="readout"><span id="elapsed">0:00</span><span class="slash">/</span><span id="duration">0:32</span></div>
+          </div>
+          <div class="switcher" role="group" aria-label="Listen to">
+            <button data-mode="original" aria-pressed="false" title="Original (1)">Original</button>
+            <button data-mode="enhanced" aria-pressed="true" title="Enhanced (2)">Enhanced</button>
+            <button data-mode="drums" aria-pressed="false" aria-label="Drums only" title="Drums only (3)">Drums<span class="only"> only</span></button>
+            <button data-mode="bass" id="bass-solo" aria-pressed="false" aria-label="Bass only" title="Bass only (4)" hidden>Bass<span class="only"> only</span></button>
+          </div>
+          <div class="monitor">
+            <button class="icon" id="mute" title="Mute playback (M)" aria-label="Mute playback" aria-pressed="false"><i data-icon="volume"></i></button>
+            <input type="range" min="0" max="100" value="80" id="monitor" aria-label="Playback volume">
+          </div>
         </div>
       </div>
       <div class="arranger">
         <div class="style-picker">
-          <span id="style-label">Mode</span>
           <div class="style-buttons" role="group" aria-label="Arrangement mode">
             <button id="adaptive" data-style="adaptive" aria-pressed="true" title="Fill gaps and support the existing beat"><i data-icon="groove"></i>Adaptive</button>
-            <button id="hyperpop" data-style="hyperloop" aria-pressed="false" title="Hyperpop drums, a dynamic bassline and beat-synced edits"><i data-icon="bolt"></i>Hyperloop</button>
+            <button id="hyperpop" data-style="hyperpop" aria-pressed="false" title="Speed up the song and add fast drums"><i data-icon="bolt"></i>Hyperpop</button>
+            <button id="hyperloop" data-style="hyperloop" aria-pressed="false" title="Add a dynamic bassline to the Hyperpop drums"><i data-icon="infinity"></i>Hyperloop</button>
           </div>
           <label class="select-control" id="speed-control" hidden>
-            <select id="speed" aria-label="Hyperloop speed" title="Changes playback speed and pitch in the player and all WAVs">
+            <select id="speed" aria-label="Playback speed" title="Changes playback speed and pitch in the player and all WAVs">
               <option value="105">1.05×</option><option value="110">1.10×</option>
               <option value="115">1.15×</option><option value="120" selected>1.20×</option>
               <option value="125">1.25×</option><option value="130">1.30×</option>
@@ -82,10 +92,10 @@
             <i data-icon="down"></i>
           </label>
         </div>
-        <button class="button small" id="reroll" hidden title="Try a different bass pattern and set of edits"><i data-icon="shuffle"></i><span id="take">Take 1</span></button>
+        <button class="button small" id="reroll" hidden title="Try a different bass pattern (R)"><i data-icon="shuffle"></i><span id="take">Take 1</span></button>
         <div class="cross-picker">
-          <button id="polyrhythm" role="switch" aria-checked="false" aria-describedby="poly-help">
-            <i data-icon="cross"></i>Polyrhythm<span class="toggle" aria-hidden="true"></span>
+          <button id="polyrhythm" role="switch" aria-label="Polyrhythm" aria-checked="false" aria-describedby="poly-help">
+            <span>Poly<span class="poly-label">rhythm</span></span><span class="toggle" aria-hidden="true"></span>
           </button>
           <label class="select-control" id="ratio-control" hidden>
             <select id="ratio" aria-label="Polyrhythm ratio">
@@ -99,7 +109,7 @@
     </section>
 
     <div class="rack">
-      <section class="card pattern" aria-labelledby="pattern-heading">
+      <section class="pattern" aria-labelledby="pattern-heading">
         <div class="section-head">
           <h2 id="pattern-heading">Drum pattern</h2>
           <button class="quiet info" id="pattern-info" title="About the drum pattern" aria-label="About the drum pattern"><i data-icon="info"></i></button>
@@ -112,27 +122,27 @@
         </div>
         <div class="patterns" id="patterns" aria-label="Generated hits for the current bar">
           <div class="pattern-line snare" data-drum="snare">
-            <div class="instrument"><img src="assets/snare.svg" alt=""><span>Snare</span></div>
+            <div class="instrument">Snare</div>
             <div class="steps" role="img" aria-label="Snare hits"></div>
             <button class="icon isolate" title="Mute snare" aria-label="Mute snare" aria-pressed="false"><i data-icon="volume"></i></button>
           </div>
           <div class="pattern-line kick" data-drum="kick">
-            <div class="instrument"><img src="assets/kick.svg" alt=""><span>Kick</span></div>
+            <div class="instrument">Kick</div>
             <div class="steps" role="img" aria-label="Kick hits"></div>
             <button class="icon isolate" title="Mute kick" aria-label="Mute kick" aria-pressed="false"><i data-icon="volume"></i></button>
           </div>
           <div class="pattern-line hat" data-drum="hat">
-            <div class="instrument"><img src="assets/hat.svg" alt=""><span>Hi-hat</span></div>
+            <div class="instrument">Hi-hat</div>
             <div class="steps" role="img" aria-label="Hi-hat hits"></div>
             <button class="icon isolate" title="Mute hi-hat" aria-label="Mute hi-hat" aria-pressed="false"><i data-icon="volume"></i></button>
           </div>
           <div class="pattern-line perc" data-drum="perc" hidden>
-            <div class="instrument"><img src="assets/perc.svg" alt=""><span>Perc</span></div>
+            <div class="instrument">Perc</div>
             <div class="steps" role="img" aria-label="Cross rhythm"></div>
             <button class="icon isolate" title="Mute percussion" aria-label="Mute percussion" aria-pressed="false"><i data-icon="volume"></i></button>
           </div>
           <div class="pattern-line bass" data-drum="bass" hidden>
-            <div class="instrument"><img src="assets/bass.svg" alt=""><span>Bass</span></div>
+            <div class="instrument">Bass</div>
             <div class="piano-roll">
               <div class="steps" role="img" aria-label="Bass notes"></div>
               <div id="bass-notes" aria-hidden="true"></div>
@@ -141,9 +151,9 @@
           </div>
         </div>
       </section>
-      <section class="card mixer" aria-labelledby="mix-heading">
+      <section class="mixer" aria-labelledby="mix-heading">
         <div class="section-head">
-          <h2 id="mix-heading">Mix controls</h2>
+          <h2 id="mix-heading">Mix</h2>
           <button id="reset" class="quiet" title="Restore Adaptive mode, normal speed, volume, intensity and mutes"><i data-icon="reset"></i>Reset</button>
         </div>
         <div class="sliders">
@@ -160,11 +170,6 @@
             <div><label for="bass-level">Bass level</label><output for="bass-level" id="bass-val">75%</output></div>
             <input type="range" min="0" max="100" value="75" id="bass-level">
           </div>
-          <div class="slider" id="chaos-mix" hidden>
-            <div><label for="chaos">Chaos</label><output for="chaos" id="chaos-val">74%</output></div>
-            <input type="range" min="0" max="100" value="74" id="chaos" aria-describedby="chaos-help" title="More stutters, rewinds, tape stops and bass distortion">
-            <span class="visually-hidden" id="chaos-help">Controls the song edits, pumping and bass distortion. At zero, the sped-up song plays without edits.</span>
-          </div>
           <div class="slider" id="poly-mix" hidden>
             <div><label for="poly-level">Polyrhythm level</label><output for="poly-level" id="poly-val">65%</output></div>
             <input type="range" min="0" max="100" value="65" id="poly-level">
@@ -175,7 +180,8 @@
 
     <footer>
       <span><i data-icon="lock"></i>Your audio stays on this device</span>
-      <button id="shortcuts" class="quiet"><i data-icon="keyboard"></i>Keyboard shortcuts</button>
+      <button class="quiet help" id="help" aria-label="How it works"><i data-icon="help"></i>How it works</button>
+      <button id="shortcuts" class="quiet"><i data-icon="keyboard"></i>Shortcuts</button>
     </footer>
   </main>
 

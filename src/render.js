@@ -190,20 +190,17 @@ export function prepareMix(channels, drums, rate) {
 
 // Check all four corners of the two independent live faders. Include the
 // unedited song and each solo stem so A/B stays level and never clips.
-export function remixPeaks(peaks, dry, bed, drums, bass) {
+export function remixPeaks(peaks, song, drums, bass) {
   if (!bass) return peaks;
-  let original = peaks.original, low = 0, full = peaks.stem;
-  for (let ch = 0; ch < bed.length; ch++) {
-    const raw = dry[ch], edited = bed[ch];
+  let low = peaks.original, full = peaks.stem;
+  for (const channel of song) {
     for (let i = 0; i < bass.length; i++) {
-      original = Math.max(original, Math.abs(raw[i]));
-      const value = edited[i] + bass[i];
+      const value = channel[i] + bass[i];
       low = Math.max(low, Math.abs(bass[i]), Math.abs(value));
       full = Math.max(full, Math.abs(value + drums[i]));
     }
   }
-  return { ...peaks, original, combined: Math.max(original, peaks.combined),
-    low: Math.max(original, low), full: Math.max(original, low, full) };
+  return { ...peaks, low, full: Math.max(low, full) };
 }
 
 // Interpolating peak bounds is safe for every mixture of the corners.

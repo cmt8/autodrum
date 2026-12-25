@@ -150,9 +150,8 @@ export class Player {
     this.setDrums(result, mix);
   }
 
-  setDrums({ drums, peaks, speed, audio, edited, bass }, mix) {
+  setDrums({ drums, peaks, speed, audio, bass }, mix) {
     const source = audio.length ? asBuffer(audio) : this.source;
-    const bed = edited.length ? asBuffer(edited) : null;
     const stem = asBuffer([drums]);
     const low = bass ? asBuffer([bass]) : null;
     // Keep the old mix playing until the exact sample where the replacement
@@ -166,7 +165,6 @@ export class Player {
     this.speed = speed;
     this.source = source;
     this.stem = stem;
-    this.edited = bed;
     this.bass = low;
     this.peaks = peaks;
     this.volume = mix.volume;
@@ -184,8 +182,7 @@ export class Player {
     const gain = headroom(this.peaks, this.volume, this.bassLevel);
     const full = this.mode === 'enhanced';
     return {
-      source: this.mode === 'original' || (full && !this.edited) ? gain : 0,
-      edited: full ? gain : 0,
+      source: this.mode === 'original' || full ? gain : 0,
       stem: full || this.mode === 'drums' ? gain * drumGain(this.volume) : 0,
       bass: full || this.mode === 'bass' ? gain * this.bassLevel : 0
     };
