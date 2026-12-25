@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 72" fill="none">
+  <defs>
+    <linearGradient id="shell"><stop stop-color="#642715"/><stop offset=".17" stop-color="#e65b21"/><stop offset=".35" stop-color="#ff9955"/><stop offset=".62" stop-color="#fc6725"/><stop offset=".85" stop-color="#a53215"/><stop offset="1" stop-color="#542414"/></linearGradient>
+    <linearGradient id="metal"><stop stop-color="#67646a"/><stop offset=".09" stop-color="#ffe3d1"/><stop offset=".24" stop-color="#605d62"/><stop offset=".4" stop-color="#e4d9d4"/><stop offset=".65" stop-color="#77737c"/><stop offset=".77" stop-color="#fff4e4"/><stop offset="1" stop-color="#54535a"/></linearGradient>
+    <linearGradient id="skin" x2=".4" y2="1"><stop stop-color="#77605b"/><stop offset=".65" stop-color="#e6b49b"/><stop offset="1" stop-color="#fdd5bb"/></linearGradient>
+    <g id="lug"><rect width="6.7" height="23" rx="1.5" x="-3.3" fill="#322727"/><rect width="3.5" height="23" rx="1" x="-1.8" fill="url(#metal)"/><rect y="6" width="7" height="11" x="-3.5" rx="2" fill="url(#metal)" stroke="#504442"/></g>
+  </defs>
+  <g transform="rotate(-10 40 36)">
+  <path d="M6 25v23a34 12 0 0 0 68 0V25" fill="url(#shell)" stroke="#301d1c" stroke-width="2"/>
+  <path d="M6 44v5a34 12.6 0 0 0 68 0v-5a34 12 0 0 1-68 0Z" fill="url(#metal)" stroke="#40373a" stroke-width="1"/>
+  <use href="#lug" x="12" y="29"/><use href="#lug" x="27" y="35"/><use href="#lug" x="49" y="35"/><use href="#lug" x="67" y="30"/>
+  <path d="M5 22v5a35 13 0 0 0 70 0v-5z" fill="url(#metal)" stroke="#302623"/>
+  <ellipse cx="40" cy="22.2" rx="34" ry="12.7" fill="#46302a" stroke="url(#metal)" stroke-width="3"/>
+  <ellipse cx="40" cy="23.3" rx="31" ry="10.7" fill="url(#skin)" stroke="#ffdfbf"/>
+  <path d="M9 28q23 13 58 3" stroke="#fff1e0" opacity=".8"/>
+  <rect width="10" height="6" x="33" y="45" rx="1" fill="#7a3317" stroke="#ffbc84"/>
+  <circle cx="38" cy="48" r="1.4" fill="#ffb659"/>
+  </g>
+</svg>

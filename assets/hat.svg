@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 72">
+  <defs>
+    <linearGradient id="cymbal" x2=".9" y2=".25"><stop stop-color="#267e74"/><stop offset=".25" stop-color="#a6e5d0"/><stop offset=".45" stop-color="#52c9b6"/><stop offset=".67" stop-color="#267568"/><stop offset=".9" stop-color="#87e0c5"/><stop offset="1" stop-color="#36897d"/></linearGradient>
+    <linearGradient id="stand"><stop stop-color="#817f85"/><stop offset=".5" stop-color="#fff"/><stop offset="1" stop-color="#5a5960"/></linearGradient>
+  </defs>
+  <path d="M37 38h6v29h-6z" fill="url(#stand)"/>
+  <path d="M34 49h12v7H34z" fill="url(#stand)" stroke="#49474f"/>
+  <path d="M9 32q-6 6 23 13 8 8 16 0 29-7 23-13z" fill="url(#cymbal)" stroke="#438f83"/>
+  <ellipse cx="40" cy="32" rx="34.5" ry="8" fill="#113230" stroke="#76c6b4" stroke-width="1.7"/>
+  <path d="M5 26q1-4 20-7c10-1 6-7 15-7s5 6 15 7q19 3 20 7c0 12-70 12-70 0Z" fill="url(#cymbal)" stroke="#99ebd9" stroke-width="1.5"/>
+  <path d="M8 25c2 11 63 10 64 0M14 24c2 7 50 9 52 0M21 23c5 5 34 6 38 0M31 19c2 4 16 4 18 0" fill="none" stroke="#2d7c6c" stroke-width=".9" opacity=".75"/>
+  <path d="M37.5 3h5v14h-5z" fill="url(#stand)"/>
+  <rect x="34" y="13" width="12" height="5" rx="2" fill="#494c50" stroke="#b3b4b3"/>
+</svg>
