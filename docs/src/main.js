@@ -1,6 +1,6 @@
 import { icon, mountIcons } from './icons.js';
 import { decode, Player, Session, RATE, DEMOS } from './audio.js';
-import { adjustTiming, arrange, beatAt, DEFAULT_MIX } from './groove.js';
+import { adjustTiming, arrange, beatAt, DEFAULT_MIX, playbackSpeed } from './groove.js';
 import { Timeline, timecode } from './timeline.js';
 
 const $ = id => document.getElementById(id);
@@ -11,9 +11,11 @@ const player = new Player();
 const timeline = new Timeline(seek);
 let session, track, grid, name;
 let muted = new Set();
-let mix = { ...DEFAULT_MIX };
+const query = new URLSearchParams(location.search);
+let mix = { ...DEFAULT_MIX, style: query.get('mode') === 'hyperpop' ? 'hyperpop' : 'adaptive',
+  poly: ['3', '5'].includes(query.get('poly')) ? Number(query.get('poly')) : 0 };
 let animation, noticeTimer, redrawTimer, version = 0;
-let inFlight = false, pending = false, loading = false, exporting = false;
+let inFlight = false, pending = false, loading = false, exporting = false, renderFailed = false;
 let importID = 0, nextSession = null, lastMonitor = player.monitor;
 
 function notify(message) {
@@ -49,12 +51,33 @@ function setBusy(value) {
   loading = value;
   $('studio').setAttribute('aria-busy', String(value));
   $('studio').inert = !track || value;
-  $('export').disabled = !track || value || pending || inFlight;
+  $('export').disabled = !track || value || pending || inFlight || renderFailed;
+}
+
+function refreshStyleUI() {
+  const hyper = mix.style === 'hyperpop';
+  const beats = grid?.beatsPerBar || 4;
+  const cross = beats === 3 ? 4 : 3;
+  for (const button of document.querySelectorAll('[data-style]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.style === mix.style));
+  }
+  $('speed-control').hidden = !hyper;
+  $('speed').value = Math.round(mix.speed * 100);
+  $('polyrhythm').setAttribute('aria-checked', String(Boolean(mix.poly)));
+  $('ratio-control').hidden = $('poly-mix').hidden = !mix.poly;
+  $('ratio').options[0].textContent = cross + ':' + beats;
+  $('ratio').options[1].textContent = '5:' + beats;
+  if (mix.poly) $('ratio').value = mix.poly;
+  const help = 'Add ' + cross + ' or 5 evenly spaced percussion hits over ' + beats + ' beats.';
+  $('poly-help').textContent = $('polyrhythm').title = help;
+  $('ratio').title = (mix.poly === 5 ? 5 : cross) + ' percussion hits over ' + beats + ' beats';
+  document.querySelector('.rack').classList.toggle('has-poly', Boolean(mix.poly));
+  $('studio').classList.toggle('hyper', hyper);
 }
 
 function refreshMixUI() {
   const ranges = [['drum-volume', 'volume-val', mix.volume], ['intensity', 'intensity-val', mix.intensity],
-    ['monitor', null, player.monitor]];
+    ['poly-level', 'poly-val', mix.polyLevel], ['monitor', null, player.monitor]];
   for (const [id, output, value] of ranges) {
     const percent = Math.round(value * 100);
     $(id).value = percent;
@@ -68,7 +91,8 @@ function refreshMixUI() {
   for (const row of timeline.rows) {
     const button = row.querySelector('.isolate');
     const off = muted.has(row.dataset.drum);
-    const label = (off ? 'Unmute ' : 'Mute ') + row.querySelector('.instrument').textContent.trim().toLowerCase();
+    const label = (off ? 'Unmute ' : 'Mute ') +
+      (row.dataset.drum === 'perc' ? 'percussion' : row.querySelector('.instrument').textContent.trim().toLowerCase());
     button.innerHTML = icon(off ? 'muted' : 'volume');
     button.setAttribute('aria-pressed', String(off));
     button.setAttribute('aria-label', label);
@@ -82,11 +106,14 @@ function refreshMixUI() {
 }
 
 function refreshTimingUI() {
-  $('tempo').textContent = Number(grid.bpm.toFixed(2));
+  refreshStyleUI();
+  const beats = grid.beatsPerBar || 4;
+  $('tempo').textContent = Number((grid.bpm * playbackSpeed(mix)).toFixed(2));
   const meter = document.querySelector('.meter');
-  meter.textContent = grid.triplets ? '12/8' : '4/4';
-  meter.title = grid.triplets ? 'Four beats with triplet subdivisions' : 'Four beats with sixteenth-note subdivisions';
-  $('tempo').title = grid.points ? 'Estimated tempo · follows timing changes' : 'Tempo in beats per minute';
+  meter.textContent = grid.triplets ? 3 * beats + '/8' : beats + '/4';
+  meter.title = beats + ' beats with ' + (grid.triplets ? 'triplet' : 'straight') + ' subdivisions';
+  $('tempo').title = 'Source tempo ' + Number(grid.bpm.toFixed(2)) + ' BPM' +
+    (grid.tonal ? ' · follows melodic attacks' : grid.points ? ' · follows timing changes' : '');
   const advice = $('advice');
   const unsure = grid === track.grid && grid.confidence < 0.42;
   const empty = timeline.pattern.hits.length === 0;
@@ -152,19 +179,21 @@ async function load(file = null, demo = DEMOS.funk) {
     const fresh = nextSession = new Session();
     const analysis = await fresh.analyze(buffer, samples, progress);
     if (id !== importID) return;
-    const pattern = arrange(analysis, analysis.grid, DEFAULT_MIX.intensity);
-    const result = await fresh.request('render', { hits: pattern.hits, muted: [] });
+    const next = { ...DEFAULT_MIX, style: mix.style, speed: mix.speed, poly: mix.poly };
+    const pattern = arrange(analysis, analysis.grid, next.intensity, next);
+    const result = await fresh.render(pattern, []);
     if (id !== importID) return;
     version++;
     clearTimeout(redrawTimer);
-    inFlight = pending = false;
+    inFlight = pending = renderFailed = false;
+    rendering(false);
     session?.close();
     session = fresh;
     nextSession = null;
     track = analysis;
     grid = track.grid;
     muted = new Set();
-    mix = { ...DEFAULT_MIX };
+    mix = next;
     player.setTrack(buffer, result, mix.volume);
     timeline.setTrack(track);
     timeline.setPattern(pattern, muted);
@@ -183,13 +212,21 @@ async function load(file = null, demo = DEMOS.funk) {
   }
 }
 
+function rendering(busy) {
+  $('studio').classList.toggle('rendering', busy);
+  const speed = playbackSpeed(mix);
+  const status = speed === player.speed ? 'Updating drums…' : 'Preparing ' + speed.toFixed(2) + '× audio…';
+  $('processing').textContent = busy ? status : '';
+}
+
 // Collapse rapid slider changes into one outstanding request plus the latest
 // desired pattern. Outdated worker results never replace a newer edit.
 function refreshPattern(delay = 0) {
-  const pattern = arrange(track, grid, mix.intensity);
+  const pattern = arrange(track, grid, mix.intensity, mix);
   timeline.setPattern(pattern, muted);
   refreshTimingUI();
   $('export').disabled = true;
+  rendering(true);
   pending = true;
   version++;
   clearTimeout(redrawTimer);
@@ -202,28 +239,38 @@ async function renderLatest() {
   inFlight = true;
   pending = false;
   try {
-    const result = await active.request('render', { hits: timeline.pattern.hits, muted: [...muted] });
-    if (job === version) player.setDrums(result, mix.volume);
+    const result = await active.render(timeline.pattern, muted, player.speed);
+    if (job === version) {
+      player.setDrums(result, mix.volume);
+      timeline.update(player.sourceTime, player.playing);
+      renderFailed = false;
+    }
   } catch (e) {
-    if (active === session) notify(e.message);
+    if (active === session && job === version) {
+      renderFailed = true;
+      notify(e.message);
+    }
   } finally {
     if (active === session) {
       inFlight = false;
       if (pending) renderLatest();
-      else $('export').disabled = loading;
+      else {
+        rendering(false);
+        $('export').disabled = loading || renderFailed;
+      }
     }
   }
 }
 
 function seek(time) {
   if (!track) return;
-  player.seek(time);
-  timeline.update(player.position, player.playing);
+  player.seek(time / player.speed);
+  timeline.update(player.sourceTime, player.playing);
 }
 function goBar(direction) {
   const { map } = timeline.pattern;
   const index = Math.min(map.count - 1, Math.max(0, timeline.currentBar + direction));
-  seek(beatAt(map, index * 4));
+  seek(beatAt(map, index * map.beats));
 }
 
 function syncPlayback() {
@@ -233,7 +280,7 @@ function syncPlayback() {
   $('play').title = action + ' (Space)';
   cancelAnimationFrame(animation);
   const tick = () => {
-    timeline.update(player.position, player.playing);
+    timeline.update(player.sourceTime, player.playing);
     if (player.playing) animation = requestAnimationFrame(tick);
   };
   tick();
@@ -263,6 +310,32 @@ for (const button of document.querySelectorAll('[data-mode]')) {
     refreshMixUI();
   };
 }
+for (const button of document.querySelectorAll('[data-style]')) {
+  button.onclick = () => {
+    if (mix.style === button.dataset.style) return;
+    mix.style = button.dataset.style;
+    refreshPattern();
+  };
+}
+$('speed').onchange = () => {
+  mix.speed = Number($('speed').value) / 100;
+  refreshPattern(65);
+};
+$('polyrhythm').onclick = () => {
+  mix.poly = mix.poly ? 0 : Number($('ratio').value);
+  muted.delete('perc');
+  refreshMixUI();
+  refreshPattern();
+};
+$('ratio').onchange = () => {
+  mix.poly = Number($('ratio').value);
+  refreshPattern();
+};
+$('poly-level').oninput = e => {
+  mix.polyLevel = e.target.valueAsNumber / 100;
+  refreshMixUI();
+  refreshPattern(65);
+};
 for (const row of timeline.rows) {
   row.querySelector('.isolate').onclick = () => {
     const drum = row.dataset.drum;
@@ -283,6 +356,7 @@ $('drum-volume').oninput = e => {
 };
 $('reset').onclick = () => {
   mix = { ...DEFAULT_MIX };
+  $('ratio').value = '3';
   muted.clear();
   player.updateMix(player.mode, mix.volume);
   refreshMixUI();
@@ -354,24 +428,28 @@ document.addEventListener('drop', e => {
 window.addEventListener('blur', endDrag);
 
 function showTiming() {
-  const cursor = player.position;
+  const speed = playbackSpeed(mix);
+  const cursor = player.sourceTime / speed;
+  const displayed = Number((grid.bpm * speed).toFixed(5));
+  const maxTempo = Math.max(300, 300 * speed);
   openSheet('Adjust timing', `
     <p class="copy">${grid.points ? 'Use ±10 ms to shift the part while following the recording. Entering a new tempo or beat one sets a fixed grid.' : 'Move the drum grid without changing the original audio.'}</p>
     <form id="timing-form">
-      <div class="field-head"><label for="bpm-input">Tempo</label><small>Detected ${Number(track.grid.bpm.toFixed(2))} BPM</small></div>
+      <div class="field-head"><label for="bpm-input">Tempo</label><small>Detected ${Number((track.grid.bpm * speed).toFixed(2))} BPM${speed > 1 ? ' at ' + speed.toFixed(2) + '×' : ''}</small></div>
       <div class="input-row">
-        <div class="number"><input id="bpm-input" type="number" min="30" max="300" step="any" required value="${grid.bpm}"><span>BPM</span></div>
+        <div class="number"><input id="bpm-input" type="number" min="30" max="${maxTempo}" step="any" required value="${displayed}"><span>BPM</span></div>
         <button type="button" class="button" id="half" aria-label="Halve tempo">½×</button>
         <button type="button" class="button" id="twice" aria-label="Double tempo">2×</button>
       </div>
       <div class="field-head"><label for="anchor-input">Downbeat position</label></div>
       <div class="input-row">
-        <div class="number"><input id="anchor-input" type="number" step="any" min="-8000" max="${Math.ceil(track.duration * 1000)}" required value="${Number((grid.anchor * 1000).toFixed(2))}"><span>ms</span></div>
+        <div class="number"><input id="anchor-input" type="number" step="any" min="-8000" max="${Math.ceil(track.duration * 1000 / speed)}" required value="${Number((grid.anchor * 1000 / speed).toFixed(2))}"><span>ms</span></div>
         <button type="button" class="button" id="earlier" aria-label="Shift 10 milliseconds earlier">−10</button>
         <button type="button" class="button" id="later" aria-label="Shift 10 milliseconds later">+10</button>
       </div>
       <button type="button" class="quiet link" id="at-cursor">${icon('pin')} Set beat one at ${timecode(cursor)}.${String(Math.floor(cursor % 1 * 1000)).padStart(3, '0')}</button>
       <label class="check"><input id="half-time" type="checkbox" ${grid.halfTime ? 'checked' : ''}>Half-time snare on beat 3</label>
+      <label class="check"><input id="three-beats" type="checkbox" ${grid.beatsPerBar === 3 ? 'checked' : ''}>Three beats per bar</label>
       <label class="check"><input id="triplets" type="checkbox" ${grid.triplets ? 'checked' : ''}>Triplet subdivisions</label>
       <div class="dialog-actions">
         <button type="button" class="quiet" id="auto-timing">${icon('reset')} Use detected</button>
@@ -380,11 +458,17 @@ function showTiming() {
     </form>
   `, 'timing');
   const tempo = $('bpm-input'), anchor = $('anchor-input');
-  let nudge = grid.points ? Math.round((grid.nudge || 0) * 1000) : null;
+  const setMeter = () => {
+    $('half-time').disabled = $('three-beats').checked;
+    if ($('three-beats').checked) $('half-time').checked = false;
+  };
+  $('three-beats').onchange = setMeter;
+  setMeter();
+  let nudge = grid === track.grid || grid.nudge != null ? (grid.nudge || 0) * 1000 / speed : null;
   anchor.oninput = () => { nudge = null; };
   const rescale = factor => {
-    const value = tempo.valueAsNumber || grid.bpm;
-    tempo.value = Math.min(300, Math.max(30, value * factor));
+    const value = tempo.valueAsNumber || displayed;
+    tempo.value = Math.min(maxTempo, Math.max(30, value * factor));
   };
   const shift = ms => {
     const position = (anchor.valueAsNumber || 0) + ms;
@@ -405,22 +489,25 @@ function showTiming() {
   $('auto-timing').onclick = () => apply(track.grid);
   $('timing-form').onsubmit = e => {
     e.preventDefault();
-    const next = { bpm: tempo.valueAsNumber, anchor: anchor.valueAsNumber / 1000,
+    const next = { bpm: tempo.valueAsNumber === displayed ? grid.bpm : tempo.valueAsNumber / speed,
+      anchor: anchor.valueAsNumber * speed / 1000, beatsPerBar: $('three-beats').checked ? 3 : 4,
       halfTime: $('half-time').checked, triplets: $('triplets').checked };
-    apply(adjustTiming(track.grid, next, nudge === null ? null : nudge / 1000));
+    apply(adjustTiming(track.grid, next, nudge === null ? null : nudge * speed / 1000));
   };
 }
 $('timing').onclick = showTiming;
 $('advice').querySelector('button').onclick = showTiming;
 
 function showExport() {
-  const noDrums = mix.volume === 0 || !timeline.pattern.hits.some(h => !muted.has(h.instrument));
+  const noDrums = mix.volume === 0 || !timeline.pattern.hits.some(h => h.gain && !muted.has(h.instrument));
   const channel = player.source.numberOfChannels === 1 ? 'Mono' : 'Stereo';
+  const { speed, poly, beats } = timeline.pattern.map;
+  const mode = speed === 1 ? 'Adaptive' : 'Hyperpop at ' + speed.toFixed(2) + '×';
   openSheet('Export WAV', `
-    <p class="copy">Both files start at 0:00 and run for the full track. Your drum mix and mutes are included.</p>
+    <p class="copy">${mode}${poly ? ' with ' + poly + ':' + beats + ' polyrhythm' : ''}. Both files start at 0:00, match the player’s speed and include your drum mix and mutes.</p>
     <button class="choice" id="download-mix">
       <span class="type">${icon('wave')}</span>
-      <span><strong>Enhanced mix</strong><small>Original song with added drums · ${channel}</small></span>
+      <span><strong>Enhanced mix</strong><small>${speed > 1 ? 'Sped-up' : 'Original'} song with added drums · ${channel}</small></span>
       ${icon('download')}
     </button>
     <button class="choice" id="download-stem">
@@ -448,7 +535,11 @@ async function saveWav(drumsOnly) {
     const bytes = await session.request('export', { volume: mix.volume, drumsOnly });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
-    link.download = name.replace(/[\\/:*?"<>|]/g, '-').slice(0, 160) + (drumsOnly ? ' - Drums.wav' : ' - Enhanced.wav');
+    const { speed, poly, beats } = timeline.pattern.map;
+    const style = speed > 1 ? ' - Hyperpop ' + speed.toFixed(2) + 'x' : '';
+    const cross = poly ? ' - ' + poly + ' over ' + beats : '';
+    link.download = name.replace(/[\\/:*?"<>|]/g, '-').slice(0, 160) + style + cross +
+      (drumsOnly ? ' - Drums.wav' : ' - Enhanced.wav');
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -471,11 +562,13 @@ function showHelp() {
   openSheet('How AutoDrum works', `
     <div class="explain"><strong>1. Import a song</strong>
     <p>Choose a file or drop it anywhere. AutoDrum finds the pulse and listens for existing percussion in your browser.</p></div>
-    <div class="explain"><strong>2. Listen to the added part</strong>
-    <p>The kick fills downbeats. When the song already has a strong kick, a short attack adds definition. The snare fills gaps, supports softer hits and plays around strong ones. Switch listening modes to compare.</p></div>
-    <div class="explain"><strong>3. Make it fit</strong>
-    <p>Drum volume at 75% follows the song’s level. Turn it up for more punch. Lower intensity for a simpler beat, or mute individual drums. To correct timing, pause on a downbeat and use Timing to set beat one. On less steady tracks the beat grid can follow timing changes. Use detected restores automatic timing.</p></div>
-    <div class="explain"><strong>4. Export WAV</strong>
+    <div class="explain"><strong>2. Choose a drum mode</strong>
+    <p>Adaptive fills gaps and supports soft hits. Hyperpop raises speed and pitch, then adds punchy kicks, chopped snares and hat rolls. Choose a speed beside Hyperpop. Original plays the song alone at that speed so you can compare.</p></div>
+    <div class="explain"><strong>3. Add a polyrhythm</strong>
+    <p>Turn on Polyrhythm for an independent percussion part. For example, 3:4 plays three evenly spaced hits across four beats. Try 5:4 for a busier part. Adjust its own level or mute the Perc row.</p></div>
+    <div class="explain"><strong>4. Make it fit</strong>
+    <p>Drum volume at 75% follows the song’s level. Lower intensity for a simpler beat. To correct timing, pause on a downbeat and use Timing to set beat one. Use detected restores automatic timing.</p></div>
+    <div class="explain"><strong>5. Export WAV</strong>
     <p>Save the enhanced mix, the added drums, or both. Playback volume and listening mode don’t affect your files.</p></div>
     <button class="button primary wide" id="got-it">Got it</button>
   `, 'help');
@@ -483,8 +576,10 @@ function showHelp() {
 }
 $('help').onclick = showHelp;
 $('pattern-info').onclick = () => {
+  const { beats, division, poly } = timeline.pattern.map;
   openSheet('Reading the drum pattern', `
-    <p class="copy">Each row shows the new hits for one drum. Each group is one beat. A bar shows ${grid?.triplets ? '12 triplet steps' : '16 sixteenth notes'}. Brighter blocks mark full hits, and dimmer blocks mark quieter accents.</p>
+    <p class="copy">Each row shows the added hits for one drum. Each bar has ${beats} beats with ${division} steps per beat. Brighter blocks mark full hits and dimmer blocks mark quieter accents.</p>
+    ${poly ? '<p class="copy">The Perc row divides the same bar into ' + poly + ' equal pulses. The gold edge marks each attack.</p>' : ''}
     <p class="copy">The pattern follows playback. Use the arrows to move by one bar or click the waveform to jump. The thin colored marks below the waveform show the same hits across the song.</p>
     <p class="copy">Mute any row with its speaker button. To change the pattern, adjust Intensity. Existing drums stay in the original song.</p>
     <button class="button primary wide" id="got-it">Got it</button>
@@ -501,12 +596,12 @@ $('shortcuts').onclick = () => openSheet('Keyboard shortcuts',
     keys.split(' ').map(k => '<kbd>' + k + '</kbd>').join('') + '</span></div>').join(''), 'shortcuts');
 
 window.addEventListener('keydown', e => {
-  if (sheet.open || !track || loading || e.altKey || e.metaKey || e.ctrlKey || e.target.matches('input')) return;
+  if (sheet.open || !track || loading || e.altKey || e.metaKey || e.ctrlKey || e.target.matches('input,select')) return;
   if (e.key === ' ' && e.target.matches('button:focus-visible')) return;
   const actions = {
-    ' ': () => $('play').click(), home: () => seek(0), end: () => seek(player.duration),
-    arrowleft: () => seek(player.position - (e.shiftKey ? 0.05 : 5)),
-    arrowright: () => seek(Math.min(player.duration - 0.01, player.position + (e.shiftKey ? 0.05 : 5))),
+    ' ': () => $('play').click(), home: () => seek(0), end: () => seek(track.duration),
+    arrowleft: () => seek((player.position - (e.shiftKey ? 0.05 : 5)) * player.speed),
+    arrowright: () => seek(Math.min(player.duration - 0.01, player.position + (e.shiftKey ? 0.05 : 5)) * player.speed),
     '[': () => goBar(-1), ']': () => goBar(1),
     l: () => $('loop').click(), m: () => $('mute').click(), e: () => $('export').click(),
     i: showImport, t: showTiming, '?': () => $('shortcuts').click()
@@ -519,4 +614,5 @@ window.addEventListener('keydown', e => {
 });
 
 refreshMixUI();
-load(null, new URLSearchParams(location.search).get('demo') === 'dense' ? DEMOS.dense : DEMOS.funk);
+refreshStyleUI();
+load(null, query.get('demo') === 'dense' ? DEMOS.dense : DEMOS.funk);

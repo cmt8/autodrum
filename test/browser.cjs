@@ -94,7 +94,7 @@ async function verify(browser, url) {
       const channels=raw.readUInt16LE(22);
       assert.ok(Math.abs(samples.length/channels - seconds*44100) <= (seconds===32?0:2304));
       if (process.env.SAVE_WAV && !offline) fs.writeFileSync(path.join(process.env.SAVE_WAV,file.suggestedFilename()),raw);
-      return {channels,raw,samples};
+      return {channels,raw,samples,name:file.suggestedFilename()};
     };
     const mix=await wav('download-mix'), stem=await wav('download-stem');
     assert.equal(mix.channels,2);
@@ -156,10 +156,104 @@ async function verify(browser, url) {
     console.log('Dense track at 100%',maxRelative.toFixed(2),'dB relative drum RMS');
     assert.ok(Math.abs(maxRelative - relative - 5) < 0.03);
     await page.click('#close');
+    const rendered = () => page.waitForSelector('#export:enabled');
+    await page.click('#reset');
+    await page.click('#hyperpop');
+    await rendered();
+    assert.equal(await page.textContent('#tempo'), '153.6');
+    assert.equal(await page.textContent('#duration'), '0:19');
+    assert.equal(await page.inputValue('#speed'), '120');
+    assert.equal(await page.locator('.kick .step').count(), 32);
+    assert.ok(await page.isHidden('.perc'));
+    await page.click('#polyrhythm');
+    await rendered();
+    assert.equal(await page.getAttribute('#polyrhythm', 'aria-checked'), 'true');
+    assert.equal(await page.locator('.perc .hit').count(), 3);
+    await page.click('#export');
+    const hyperMix = await wav('download-mix', 22.5 / 1.2);
+    const hyperStem = await wav('download-stem', 22.5 / 1.2);
+    assert.match(hyperStem.name, /Hyperpop 1\.20x - 3 over 4 - Drums/);
+    assert.equal(hyperStem.samples.length, Math.round(denseStem.samples.length / 1.2));
+    const fastRelative = compareLevels(hyperMix, hyperStem);
+    assert.ok(fastRelative > relative && fastRelative < -1);
+    await page.click('#close');
+    await page.selectOption('#ratio', '5');
+    await range('#poly-level', '42');
+    await rendered();
+    assert.equal(await page.textContent('#poly-val'), '42%');
+    assert.equal(await page.locator('.perc .hit').count(), 5);
+    await page.click('.perc .isolate');
+    await rendered();
+    await page.click('#export');
+    const mutedPerc = await wav('download-stem', 22.5 / 1.2);
+    await page.click('#close');
+    await page.click('#polyrhythm');
+    await rendered();
+    assert.ok(await page.isHidden('#poly-mix'));
+    await page.click('#export');
+    const noPerc = await wav('download-stem', 22.5 / 1.2);
+    assert.ok(noPerc.raw.equals(mutedPerc.raw));
+    assert.ok(!noPerc.raw.equals(hyperStem.raw));
+    await page.click('#close');
+    await page.click('#polyrhythm');
+    await page.selectOption('#speed', '150');
+    await rendered();
+    assert.equal(await page.textContent('#duration'), '0:15');
+    assert.equal(await page.textContent('#tempo'), '192');
+    await page.click('#timing');
+    await page.click('#three-beats');
+    assert.ok(await page.isDisabled('#half-time'));
+    await page.click('#triplets');
+    await page.click('#timing-form [type=submit]');
+    await rendered();
+    assert.equal(await page.textContent('.meter'), '9/8');
+    assert.equal(await page.locator('.hat .step').count(), 18);
+    assert.equal(await page.textContent('#ratio option:checked'), '5:3');
+    await page.selectOption('#ratio', '3');
+    await rendered();
+    assert.equal(await page.textContent('#ratio option:checked'), '4:3');
+    assert.equal(await page.locator('.perc .step').count(), 4);
+    await page.click('#timing');
+    await page.click('#auto-timing');
+    await page.click('#timeline');
+    await rendered();
+    const before = Number(await page.textContent('#bar'));
+    await page.click('#play');
+    await page.waitForSelector('.perc .current');
+    await page.click('#adaptive');
+    await rendered();
+    assert.equal(await page.getAttribute('#play','aria-label'), 'Pause');
+    await page.click('#play');
+    const after = Number(await page.textContent('#bar'));
+    assert.ok(after >= before && after <= before + 1);
+    assert.equal(await page.textContent('#tempo'), '128');
+    assert.equal(await page.locator('.perc .step').count(), 3);
+    assert.ok(await page.isHidden('#speed'));
+    // Supersede a render in flight, then verify both the clock and audio.
+    await page.click('#hyperpop');
+    await page.selectOption('#speed', '135');
+    await page.click('#adaptive');
+    await page.click('#reset');
+    await rendered();
+    assert.equal(await page.getAttribute('#polyrhythm','aria-checked'), 'false');
+    assert.equal(await page.inputValue('#speed'), '120');
+    assert.equal(await page.textContent('#tempo'), '128');
+    await page.click('#export');
+    const reset = await wav('download-mix', 22.5);
+    assert.ok(denseMix.raw.equals(reset.raw), 'reset left a stale song or drum part');
+    await page.click('#close');
+    console.log('Verified Hyperpop, speed changes, polyrhythms, mutes and reset during rendering.');
     if(!offline) {
-      await page.goto(url+'?demo=dense');
+      await page.goto(url+'?demo=dense&mode=hyperpop&poly=3');
       await ready();
       assert.equal(await page.textContent('h1'),'Rush Hour');
+      assert.equal(await page.textContent('#tempo'), '153.6');
+      assert.equal(await page.getAttribute('#hyperpop','aria-pressed'), 'true');
+      assert.equal(await page.getAttribute('#polyrhythm','aria-checked'), 'true');
+    } else {
+      await page.click('#hyperpop');
+      await page.click('#polyrhythm');
+      await rendered();
     }
     if (process.env.AUDIO_FIXTURES) {
       for(const file of process.env.AUDIO_FIXTURES.split(',')) {
@@ -172,7 +266,7 @@ async function verify(browser, url) {
     for (const [width,height] of [[1440,900],[1280,720],[912,768],[768,1024],[414,896],[390,844],[320,656]]) {
       await page.setViewportSize({width,height});
       const fits = await page.evaluate(() => document.documentElement.scrollWidth===innerWidth &&
-        [...document.querySelectorAll('header button, .instrument, .switcher, .card')].every(el=>el.getBoundingClientRect().right <= innerWidth));
+        [...document.querySelectorAll('header button, .instrument, .switcher, .card, #speed, #polyrhythm, #ratio')].every(el=>el.getBoundingClientRect().right <= innerWidth));
       assert.ok(fits,'Horizontal overflow at '+width);
     }
     assert.deepEqual(errors,[]);

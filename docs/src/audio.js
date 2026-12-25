@@ -82,6 +82,12 @@ export class Session {
     return this.request('analyze', { channels, rate: RATE, kit: samples }, channels.map(c => c.buffer), progress);
   }
 
+  render(pattern, muted, sourceSpeed = 1) {
+    return this.request('render', {
+      hits: pattern.hits, muted: [...muted], speed: pattern.map.speed, sourceSpeed
+    });
+  }
+
   close(reason = new DOMException('Cancelled', 'AbortError')) {
     this.worker?.terminate();
     this.worker = null;
@@ -97,6 +103,7 @@ function smooth(param, target, now) {
 
 export class Player {
   context = null;
+  speed = 1;
   mode = 'enhanced';
   loop = false;
   monitor = 0.8;
@@ -105,6 +112,8 @@ export class Player {
 
   get playing() { return this.pair !== null; }
   get duration() { return this.source?.duration || 0; }
+  // The pattern and waveform stay in the recording's original time base.
+  get sourceTime() { return this.position * this.speed; }
   get position() {
     if (!this.playing) return this.offset;
     const time = this.offset + Math.max(0, this.context.currentTime - this.start);
@@ -125,18 +134,29 @@ export class Player {
   setTrack(buffer, result, volume) {
     this.pause();
     this.source = buffer;
+    this.speed = 1;
     this.offset = 0;
     this.mode = 'enhanced';
     this.setDrums(result, volume);
   }
 
-  setDrums({ drums, peaks }, volume) {
+  setDrums({ drums, peaks, speed, audio }, volume) {
+    let source = this.source;
+    if (audio.length) {
+      source = new AudioBuffer({ length: drums.length, numberOfChannels: audio.length, sampleRate: RATE });
+      audio.forEach((data, channel) => source.copyToChannel(data, channel));
+    }
     const stem = new AudioBuffer({ length: drums.length, numberOfChannels: 1, sampleRate: RATE });
     stem.copyToChannel(drums, 0);
+    const resume = this.playing;
+    this.pause();
+    this.offset = Math.min(source.duration, this.offset * this.speed / speed);
+    this.speed = speed;
+    this.source = source;
     this.stem = stem;
     this.peaks = peaks;
     this.volume = volume;
-    if (this.playing) this.seek(this.position);
+    if (resume) this.play();
   }
 
   gains() {

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#0e0f11">
-  <meta name="description" content="Add a responsive snare, kick and hi-hat part to your music and export a WAV. All audio processing runs in your browser.">
+  <meta name="description" content="Add Adaptive or Hyperpop drums and polyrhythms to a song. Listen, adjust the mix and export a WAV in your browser.">
   <title>AutoDrum — Drum Studio</title>
   <link rel="icon" type="image/svg+xml" href="assets/mark.svg">
   <link rel="stylesheet" href="style.css">
@@ -46,6 +46,7 @@
         <div id="start-status" role="status">Loading the demo…</div>
       </div>
       <div class="transport">
+        <div id="processing" role="status"></div>
         <div class="playback">
           <button class="icon" id="rewind" aria-label="Back to start" title="Back to start (Home)"><i data-icon="rewind"></i></button>
           <button class="play" id="play" aria-label="Play" title="Play (Space)"><i data-icon="play"></i></button>
@@ -60,6 +61,37 @@
         <div class="monitor">
           <button class="icon" id="mute" title="Mute playback (M)" aria-label="Mute playback" aria-pressed="false"><i data-icon="volume"></i></button>
           <input type="range" min="0" max="100" value="80" id="monitor" aria-label="Playback volume">
+        </div>
+      </div>
+      <div class="arranger">
+        <div class="style-picker">
+          <span id="style-label">Drum mode</span>
+          <div class="style-buttons" role="group" aria-labelledby="style-label">
+            <button id="adaptive" data-style="adaptive" aria-pressed="true" title="Fill gaps and support the existing beat"><i data-icon="groove"></i>Adaptive</button>
+            <button id="hyperpop" data-style="hyperpop" aria-pressed="false" title="Speed and pitch up the song with punchy kicks, snare chops and rolls"><i data-icon="bolt"></i>Hyperpop</button>
+          </div>
+          <label class="select-control" id="speed-control" hidden>
+            <select id="speed" aria-label="Hyperpop speed" title="Changes playback speed and pitch in the player and both WAVs">
+              <option value="105">1.05×</option><option value="110">1.10×</option>
+              <option value="115">1.15×</option><option value="120" selected>1.20×</option>
+              <option value="125">1.25×</option><option value="130">1.30×</option>
+              <option value="135">1.35×</option><option value="140">1.40×</option>
+              <option value="145">1.45×</option><option value="150">1.50×</option>
+            </select>
+            <i data-icon="down"></i>
+          </label>
+        </div>
+        <div class="cross-picker">
+          <button id="polyrhythm" role="switch" aria-checked="false" aria-describedby="poly-help">
+            <i data-icon="cross"></i>Polyrhythm<span class="toggle" aria-hidden="true"></span>
+          </button>
+          <label class="select-control" id="ratio-control" hidden>
+            <select id="ratio" aria-label="Polyrhythm ratio">
+              <option value="3">3:4</option><option value="5">5:4</option>
+            </select>
+            <i data-icon="down"></i>
+          </label>
+          <span class="visually-hidden" id="poly-help">Add three or five independent percussion hits over four beats.</span>
         </div>
       </div>
     </section>
@@ -91,12 +123,17 @@
             <div class="steps" role="img" aria-label="Hi-hat hits"></div>
             <button class="icon isolate" title="Mute hi-hat" aria-label="Mute hi-hat" aria-pressed="false"><i data-icon="volume"></i></button>
           </div>
+          <div class="pattern-line perc" data-drum="perc" hidden>
+            <div class="instrument"><img src="assets/perc.svg" alt=""><span>Perc</span></div>
+            <div class="steps" role="img" aria-label="Cross rhythm"></div>
+            <button class="icon isolate" title="Mute percussion" aria-label="Mute percussion" aria-pressed="false"><i data-icon="volume"></i></button>
+          </div>
         </div>
       </section>
       <section class="card mixer" aria-labelledby="mix-heading">
         <div class="section-head">
           <h2 id="mix-heading">Mix controls</h2>
-          <button id="reset" class="quiet" title="Reset drum volume, intensity and mutes"><i data-icon="reset"></i>Reset</button>
+          <button id="reset" class="quiet" title="Restore Adaptive mode, normal speed, volume, intensity and mutes"><i data-icon="reset"></i>Reset</button>
         </div>
         <div class="sliders">
           <div class="slider">
@@ -107,6 +144,10 @@
             <div><label for="intensity">Intensity</label><output for="intensity" id="intensity-val">60%</output></div>
             <input type="range" min="0" max="100" value="60" id="intensity" aria-describedby="intensity-help">
             <span class="visually-hidden" id="intensity-help">From a sparse backbeat to denser patterns with extra kick, hats and ghost notes.</span>
+          </div>
+          <div class="slider" id="poly-mix" hidden>
+            <div><label for="poly-level">Polyrhythm level</label><output for="poly-level" id="poly-val">65%</output></div>
+            <input type="range" min="0" max="100" value="65" id="poly-level">
           </div>
         </div>
       </section>
