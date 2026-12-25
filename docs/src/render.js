@@ -188,16 +188,37 @@ export function prepareMix(channels, drums, rate) {
   return { peaks: scan(channels, drums), envelope };
 }
 
-// A convex upper bound on the peak at any volume in [0, 1]. Using the same
-// linear attenuation for all modes avoids clipping, pumping and A/B bias.
-export function headroom({ original, combined }, volume) {
-  const bound = original + (combined - original) * drumGain(volume);
+// Check all four corners of the two independent live faders. Include the
+// unedited song and each solo stem so A/B stays level and never clips.
+export function remixPeaks(peaks, dry, bed, drums, bass) {
+  if (!bass) return peaks;
+  let original = peaks.original, low = 0, full = peaks.stem;
+  for (let ch = 0; ch < bed.length; ch++) {
+    const raw = dry[ch], edited = bed[ch];
+    for (let i = 0; i < bass.length; i++) {
+      original = Math.max(original, Math.abs(raw[i]));
+      const value = edited[i] + bass[i];
+      low = Math.max(low, Math.abs(bass[i]), Math.abs(value));
+      full = Math.max(full, Math.abs(value + drums[i]));
+    }
+  }
+  return { ...peaks, original, combined: Math.max(original, peaks.combined),
+    low: Math.max(original, low), full: Math.max(original, low, full) };
+}
+
+// Interpolating peak bounds is safe for every mixture of the corners.
+export function headroom({ original, combined, low, full }, volume, bassLevel = 0) {
+  const drums = drumGain(volume);
+  let bound = original + (combined - original) * drums;
+  if (low != null) bound += (low + (full - low) * drums - bound) * bassLevel;
   return CEILING / Math.max(CEILING, bound);
 }
 
-export function encodeWav(channels, drums, rate, volume, gain, drumsOnly) {
-  const count = drumsOnly ? 1 : channels.length;
-  const bytes = drums.length * count * 2;
+export function encodeWav(channels, drums, rate, volume, gain, part = 'mix', bass = null, bassLevel = 0) {
+  const drumsOnly = part === true || part === 'drums';
+  const count = drumsOnly || part === 'bass' ? 1 : channels.length;
+  const length = channels[0].length;
+  const bytes = length * count * 2;
   if (bytes + 44 > 0xffffffff) throw new Error('This audio is too long for a WAV file.');
   const file = new ArrayBuffer(44 + bytes);
   const view = new DataView(file);
@@ -221,10 +242,12 @@ export function encodeWav(channels, drums, rate, volume, gain, drumsOnly) {
   dword(40, bytes);
   const amount = drumGain(volume);
   let offset = 44;
-  for (let i = 0; i < drums.length; i++) {
-    const hit = drums[i] * amount;
+  for (let i = 0; i < length; i++) {
+    const hit = drums ? drums[i] * amount : 0;
+    const note = bass ? bass[i] * bassLevel : 0;
     for (let ch = 0; ch < count; ch++) {
-      const sample = gain * (drumsOnly ? hit : channels[ch][i] + hit);
+      const sample = gain * (drumsOnly ? hit : part === 'bass' ? note :
+        part === 'bed' ? channels[ch][i] : channels[ch][i] + hit + note);
       const pcm = Math.round(Math.min(1, Math.max(-1, sample)) * 32767);
       view.setInt16(offset, pcm, true);
       offset += 2;

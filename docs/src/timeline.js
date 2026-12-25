@@ -1,4 +1,5 @@
-import { barAt, beatAt, stepAt, LANES } from './groove.js';
+import { barAt, beatAt, stepAt, stepPosition, LANES } from './groove.js';
+import { noteName } from './loop.js';
 
 export const timecode = seconds => {
   const s = Math.max(0, Math.floor(seconds));
@@ -56,7 +57,7 @@ export class Timeline {
     this.dense = sorted[sorted.length >> 1] > 0.57 * this.normal;
   }
 
-  setPattern(pattern, muted) {
+  setPattern(pattern, muted, bassLevel) {
     const { division, beats, poly, speed, hyper } = pattern.map;
     const duration = this.track.duration / speed;
     this.root.setAttribute('aria-valuemax', String(duration));
@@ -67,7 +68,7 @@ export class Timeline {
         poly !== this.pattern?.map.poly) {
       for (const row of this.rows) {
         const cross = row.dataset.drum === 'perc';
-        row.hidden = cross && !poly;
+        row.hidden = cross ? !poly : row.dataset.drum === 'bass' && !hyper;
         const steps = row.querySelector('.steps');
         steps.replaceChildren();
         const count = cross ? poly : beats * division;
@@ -82,8 +83,15 @@ export class Timeline {
     }
     this.pattern = pattern;
     this.muted = muted;
+    this.bassOff = muted.has('bass') || !bassLevel;
     this.measures = Array.from({ length: pattern.map.count }, () => []);
     for (const hit of pattern.hits) this.measures[hit.bar].push(hit);
+    this.notes = this.measures.map(() => []);
+    this.edits = this.measures.map(() => []);
+    if (pattern.loop) {
+      for (const note of pattern.loop.notes) this.notes[note.bar].push(note);
+      for (const edit of pattern.loop.edits) this.edits[edit.bar].push(edit);
+    }
     $('bars').textContent = pattern.map.count;
     this.currentBar = this.currentStep = this.currentCross = -1;
     this.draw();
@@ -130,8 +138,8 @@ export class Timeline {
       ctx.fillText(timecode(t), x, 15);
     }
 
-    const center = (height + 11) / 2;
-    const half = (height - 61) / 2;
+    const center = (height + (map.hyper ? 7 : 11)) / 2;
+    const half = (height - (map.hyper ? 69 : 61)) / 2;
     const bars = Math.floor(span / (width < 560 ? 2.5 : 3.25));
     const stride = span / bars;
     const weight = Math.max(1, stride - (width < 560 ? 0.82 : 1));
@@ -188,10 +196,47 @@ export class Timeline {
       previous[lane] = x;
       ctx.fillStyle = colors[lane];
       ctx.globalAlpha = (hit.support ? 0.48 : 0.82) * Math.min(1, 0.44 + beatPixels / 8);
-      ctx.fillRect(x - mark / 2, height - (map.poly ? 21 : 18) + 4 * lane, mark, 2);
+      ctx.fillRect(x - mark / 2, height - (map.poly ? 21 : 18) - (map.hyper ? 4 : 0) + 4 * lane, mark, 2);
+    }
+    if (map.hyper) {
+      const pixels = span / (sampleRate * duration);
+      ctx.globalAlpha = Math.min(0.85, 0.45 + beatPixels / 12);
+      ctx.fillStyle = '#fc81bc';
+      for (const edit of this.pattern.loop.edits) {
+        ctx.fillRect(pad + pixels * edit.frame, 27, Math.max(1, (edit.end - edit.frame) * pixels), 2);
+      }
+      ctx.fillStyle = colors[LANES.indexOf('bass')];
+      if (!this.bassOff) for (const note of this.pattern.loop.notes) {
+        ctx.fillRect(pad + pixels * note.frame, height - 9 - Number(note.upper),
+          Math.max(0.65, (note.end - note.frame) * pixels - 1), 2);
+      }
     }
     ctx.globalAlpha = 1;
     this.update(this.time, this.playing);
+  }
+
+  showBass(bar, steps) {
+    const roll = $('bass-notes');
+    const { map } = this.pattern;
+    const width = 100 / (map.beats * map.division);
+    roll.replaceChildren();
+    const pitches = [];
+    for (const note of this.notes[bar]) {
+      steps.children[note.step].classList.add('hit');
+      const node = document.createElement('span');
+      const end = stepPosition(note.end / this.track.sampleRate, map, bar);
+      node.className = note.slide ? 'note slide' : 'note';
+      node.style.left = width * note.step + '%';
+      node.style.width = width * Math.max(0.4, end - note.step) + '%';
+      node.style.bottom = 55 * bound(Math.log2(note.hz / 36) / 2) + '%';
+      const pitch = noteName(note.hz);
+      node.title = (note.slide ? noteName(note.from) + ' → ' : '') +
+        pitch + ' · ' + note.hz.toFixed(1) + ' Hz';
+      node.dataset.name = pitch;
+      pitches.push(pitch);
+      roll.appendChild(node);
+    }
+    steps.setAttribute('aria-label', 'Bass notes ' + (pitches.join(', ') || 'none'));
   }
 
   update(time, playing) {
@@ -211,6 +256,16 @@ export class Timeline {
     const step = playing ? stepAt(time, map, bar) : -1;
     const cross = playing && map.poly ? stepAt(time, map, bar, true) : -1;
     const change = this.currentBar !== bar;
+    if (map.hyper) {
+      const frame = time * this.track.sampleRate;
+      const edit = this.edits[bar].find(e => frame >= e.frame && frame < e.end);
+      const section = edit?.type || this.pattern.loop.sections[bar] || 'Rest';
+      if (section !== this.section) {
+        this.section = section;
+        $('section-label').classList.toggle('effect', Boolean(edit));
+        $('section-label').textContent = section;
+      }
+    }
     if (change) {
       this.currentBar = bar;
       $('bar').textContent = bar + 1;
@@ -218,10 +273,15 @@ export class Timeline {
       $('bar-next').disabled = bar === map.count - 1;
       for (const row of this.rows) {
         const kind = row.dataset.drum;
-        row.classList.toggle('silent', this.muted.has(kind) || (kind === 'perc' && !map.polyLevel));
+        row.classList.toggle('silent', this.muted.has(kind) || (kind === 'perc' && !map.polyLevel) ||
+          (kind === 'bass' && this.bassOff));
         const steps = row.querySelector('.steps');
         const strikes = this.measures[bar].filter(h => h.instrument === kind);
         for (const step of steps.children) step.className = 'step';
+        if (kind === 'bass') {
+          this.showBass(bar, steps);
+          continue;
+        }
         for (const hit of strikes) {
           const node = steps.children[hit.step];
           node.classList.add('hit');

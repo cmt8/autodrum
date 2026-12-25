@@ -22,6 +22,7 @@ async function verify(browser, url) {
     assert.equal(await page.textContent('#tempo'),'120');
     assert.equal(await page.textContent('#bars'),'16');
     assert.equal(await page.locator('.snare .hit').count(),2);
+    for (const id of ['.bass','#reroll','#bass-solo','#chaos','#bass-level']) assert.ok(await page.isHidden(id));
     const range = (selector,value) => page.locator(selector).evaluate((input,value) => {
       input.value=value;
       input.dispatchEvent(new Event('input',{bubbles:true}));
@@ -78,7 +79,7 @@ async function verify(browser, url) {
     assert.equal(await page.locator('.snare .step').count(),16);
     assert.equal(await page.textContent('.meter'),'4/4');
     await page.click('#export');
-    const wav = async (id,seconds = 32) => {
+    const wav = async (id,seconds = 32,silent = false) => {
       const [file]=await Promise.all([page.waitForEvent('download'),page.click('#'+id)]);
       const raw=fs.readFileSync(await file.path());
       assert.equal(raw.toString('ascii',0,4),'RIFF');
@@ -90,13 +91,14 @@ async function verify(browser, url) {
       const samples = new Int16Array(raw.buffer,raw.byteOffset+44,(raw.length-44)/2);
       let peak=0;
       for (const v of samples) peak=Math.max(peak,Math.abs(v));
-      assert.ok(peak>1000 && peak<32100, 'Unexpected output peak '+peak);
+      assert.ok(silent ? peak===0 : peak>1000 && peak<32100, 'Unexpected output peak '+peak);
       const channels=raw.readUInt16LE(22);
       assert.ok(Math.abs(samples.length/channels - seconds*44100) <= (seconds===32?0:2304));
       if (process.env.SAVE_WAV && !offline) fs.writeFileSync(path.join(process.env.SAVE_WAV,file.suggestedFilename()),raw);
       return {channels,raw,samples,name:file.suggestedFilename()};
     };
     const mix=await wav('download-mix'), stem=await wav('download-stem');
+    assert.equal(await page.locator('#download-bass, #download-bed').count(),0);
     assert.equal(mix.channels,2);
     assert.equal(stem.channels,1);
     assert.equal(mix.samples.length,stem.samples.length*2);
@@ -165,6 +167,13 @@ async function verify(browser, url) {
     assert.equal(await page.inputValue('#speed'), '120');
     assert.equal(await page.locator('.kick .step').count(), 32);
     assert.ok(await page.isHidden('.perc'));
+    assert.equal(await page.textContent('#take'), 'Take 1');
+    assert.equal(await page.textContent('#bass-val'), '75%');
+    assert.equal(await page.textContent('#chaos-val'), '74%');
+    assert.equal(await page.textContent('#section-label'), 'Drop');
+    assert.equal(await page.locator('.bass .step').count(), 32);
+    assert.ok(await page.locator('#bass-notes .note').count() > 2);
+    assert.ok(await page.isVisible('#bass-solo'));
     await page.click('#polyrhythm');
     await rendered();
     assert.equal(await page.getAttribute('#polyrhythm', 'aria-checked'), 'true');
@@ -172,10 +181,57 @@ async function verify(browser, url) {
     await page.click('#export');
     const hyperMix = await wav('download-mix', 22.5 / 1.2);
     const hyperStem = await wav('download-stem', 22.5 / 1.2);
-    assert.match(hyperStem.name, /Hyperpop 1\.20x - 3 over 4 - Drums/);
+    const bass = await wav('download-bass', 22.5 / 1.2);
+    const bed = await wav('download-bed', 22.5 / 1.2);
+    assert.match(hyperStem.name, /Hyperloop 1\.20x - Take 1 - 3 over 4 - Drums/);
     assert.equal(hyperStem.samples.length, Math.round(denseStem.samples.length / 1.2));
+    assert.equal(bass.channels, 1);
+    assert.equal(bass.samples.length, hyperStem.samples.length);
+    assert.equal(bed.channels, 2);
+    assert.equal(bed.samples.length, hyperMix.samples.length);
+    let error = 0;
+    for (let i=0; i<bed.samples.length; i++) {
+      const sum = bed.samples[i] + bass.samples[i>>1] + hyperStem.samples[i>>1];
+      error = Math.max(error, Math.abs(sum - hyperMix.samples[i]));
+    }
+    assert.ok(error <= 2, 'Hyperloop stems are misaligned');
     const fastRelative = compareLevels(hyperMix, hyperStem);
     assert.ok(fastRelative > relative && fastRelative < -1);
+    await page.click('#close');
+    await page.keyboard.press('r');
+    await rendered();
+    assert.equal(await page.textContent('#take'), 'Take 2');
+    await page.click('#export');
+    const second = await wav('download-bass', 22.5 / 1.2);
+    assert.match(second.name, /Take 2/);
+    assert.ok(!second.raw.equals(bass.raw));
+    await page.click('#close');
+    for (let i = 0; i < 7; i++) await page.click('#reroll');
+    await rendered();
+    assert.equal(await page.textContent('#take'), 'Take 1');
+    await page.click('.bass .isolate');
+    await rendered();
+    assert.ok(await page.isVisible('.bass.silent'));
+    await page.click('#export');
+    assert.match(await page.textContent('#export-warning'), /Bass will be silent/);
+    await wav('download-bass', 22.5 / 1.2, true);
+    await page.click('#close');
+    await page.click('.bass .isolate');
+    await range('#bass-level','0');
+    await range('#chaos','0');
+    await rendered();
+    assert.ok(await page.isVisible('.bass.silent'));
+    await page.click('#export');
+    const clean = await wav('download-bed',22.5/1.2);
+    assert.ok(!clean.raw.equals(bed.raw));
+    await page.click('#close');
+    await range('#bass-level','75');
+    await range('#chaos','100');
+    await range('#chaos','74');
+    await rendered();
+    await page.click('#export');
+    const restored = await wav('download-mix',22.5/1.2);
+    assert.ok(restored.raw.equals(hyperMix.raw));
     await page.click('#close');
     await page.selectOption('#ratio', '5');
     await range('#poly-level', '42');
@@ -218,11 +274,41 @@ async function verify(browser, url) {
     await page.click('#timeline');
     await rendered();
     const before = Number(await page.textContent('#bar'));
+    // Observe Web Audio scheduling without changing the clocks or outputs.
+    await page.evaluate(() => {
+      const log = window.voiceTimes = [];
+      const api = AudioBufferSourceNode.prototype;
+      for (const method of ['start','stop']) {
+        const real = api[method];
+        api[method] = function (...args) {
+          log.push([method, ...args]);
+          return real.apply(this,args);
+        };
+      }
+    });
     await page.click('#play');
     await page.waitForSelector('.perc .current');
+    await page.waitForSelector('.bass .current');
+    await page.keyboard.press('4');
+    assert.equal(await page.getAttribute('#bass-solo','aria-pressed'), 'true');
+    await page.click('#reroll');
+    await rendered();
     await page.click('#adaptive');
     await rendered();
+    assert.ok(await page.isHidden('#bass-solo'));
+    assert.ok(await page.isHidden('.bass'));
+    assert.equal(await page.getAttribute('[data-mode=enhanced]','aria-pressed'), 'true');
     assert.equal(await page.getAttribute('#play','aria-label'), 'Pause');
+    const log = await page.evaluate(() => window.voiceTimes);
+    const starts = log.filter(x => x[0] === 'start'), stops = log.filter(x => x[0] === 'stop');
+    assert.equal(starts.length, 10); // Two four-voice remixes, then dry song and drums.
+    assert.equal(stops.length, 8);
+    const [, at, offset] = starts[0];
+    for (const [i, speed] of [[4,1.5], [8,1]]) {
+      const [, time, position] = starts[i];
+      assert.ok(stops[i-4][1] > time, 'audio gap when switching arrangements');
+      assert.ok(Math.abs(position*speed - (offset+time-at)*1.5) < 1/44100, 'song position drifted');
+    }
     await page.click('#play');
     const after = Number(await page.textContent('#bar'));
     assert.ok(after >= before && after <= before + 1);
@@ -242,7 +328,7 @@ async function verify(browser, url) {
     const reset = await wav('download-mix', 22.5);
     assert.ok(denseMix.raw.equals(reset.raw), 'reset left a stale song or drum part');
     await page.click('#close');
-    console.log('Verified Hyperpop, speed changes, polyrhythms, mutes and reset during rendering.');
+    console.log('Verified Hyperloop, three aligned stems, take recall, speed changes, polyrhythms, mutes and reset.');
     if(!offline) {
       await page.goto(url+'?demo=dense&mode=hyperpop&poly=3');
       await ready();
@@ -250,6 +336,12 @@ async function verify(browser, url) {
       assert.equal(await page.textContent('#tempo'), '153.6');
       assert.equal(await page.getAttribute('#hyperpop','aria-pressed'), 'true');
       assert.equal(await page.getAttribute('#polyrhythm','aria-checked'), 'true');
+      await page.goto(url+'?demo=dense&mode=hyperloop&poly=5&take=8&chaos=100');
+      await ready();
+      assert.equal(await page.textContent('#take'),'Take 8');
+      assert.equal(await page.textContent('#chaos-val'),'100%');
+      assert.equal(await page.getAttribute('#hyperpop','aria-pressed'), 'true');
+      assert.equal(await page.locator('.perc .step').count(),5);
     } else {
       await page.click('#hyperpop');
       await page.click('#polyrhythm');
@@ -263,10 +355,10 @@ async function verify(browser, url) {
         console.log('Imported',file,'at',await page.textContent('#tempo'),'BPM');
       }
     }
-    for (const [width,height] of [[1440,900],[1280,720],[912,768],[768,1024],[414,896],[390,844],[320,656]]) {
+    for (const [width,height] of [[1440,900],[1280,720],[912,768],[768,1024],[731,844],[414,896],[390,844],[320,656]]) {
       await page.setViewportSize({width,height});
       const fits = await page.evaluate(() => document.documentElement.scrollWidth===innerWidth &&
-        [...document.querySelectorAll('header button, .instrument, .switcher, .card, #speed, #polyrhythm, #ratio')].every(el=>el.getBoundingClientRect().right <= innerWidth));
+        [...document.querySelectorAll('header button, .instrument, .switcher, .card, #speed, #polyrhythm, #ratio, #reroll, #chaos, #bass-level')].every(el=>el.getBoundingClientRect().right <= innerWidth));
       assert.ok(fits,'Horizontal overflow at '+width);
     }
     assert.deepEqual(errors,[]);

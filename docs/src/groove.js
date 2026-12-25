@@ -1,11 +1,15 @@
 import { hyperpopBar, crossRhythm } from './styles.js';
+import { finishLoop, loopBar, newLoop } from './loop.js';
 
 export const DRUMS = ['snare', 'kick', 'hat'];
-export const LANES = [...DRUMS, 'perc'];
+export const LANES = [...DRUMS, 'perc', 'bass'];
 export const DEFAULT_MIX = Object.freeze({
-  volume: 0.75, intensity: 0.6, style: 'adaptive', speed: 1.2, poly: 0, polyLevel: 0.65
+  volume: 0.75, intensity: 0.6, style: 'adaptive', speed: 1.2, poly: 0, polyLevel: 0.65,
+  bassLevel: 0.75, chaos: 0.74, take: 0
 });
-export const playbackSpeed = mix => mix.style === 'hyperpop' ? mix.speed || 1.2 : 1;
+// Keep older Hyperpop links and callers on the same mode.
+const isHyper = style => style === 'hyperloop' || style === 'hyperpop';
+export const playbackSpeed = mix => isHyper(mix.style) ? mix.speed || 1.2 : 1;
 
 const limit = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
 const mod = (n, by) => ((n % by) + by) % by;
@@ -69,7 +73,7 @@ export function barAt(time, map) {
   return limit(Math.floor((time - map.start) / map.bar), 0, map.count - 1);
 }
 
-export function stepAt(time, map, bar, cross = false) {
+export function stepPosition(time, map, bar, cross = false) {
   let i = bar * map.beats;
   if (time < beatAt(map, i)) return -1;
   while (i < (bar + 1) * map.beats - 1 && time >= beatAt(map, i + 1)) i++;
@@ -81,7 +85,12 @@ export function stepAt(time, map, bar, cross = false) {
     phase = time < mid ? 0.5 * (time - t) / (mid - t) : 0.5 + 0.5 * (time - mid) / (end - mid);
   }
   const count = cross ? map.poly : map.division * map.beats;
-  return Math.min(count - 1, Math.floor(((i % map.beats) + phase) * count / map.beats + 1e-9));
+  return Math.min(count, ((i % map.beats) + phase) * count / map.beats);
+}
+
+export function stepAt(time, map, bar, cross = false) {
+  const count = cross ? map.poly : map.division * map.beats;
+  return Math.min(count - 1, Math.floor(stepPosition(time, map, bar, cross) + 1e-9));
 }
 
 function trackedSlot(map, bar, step) {
@@ -195,7 +204,7 @@ function reference(track, context, bar, local, intensity) {
   return { ref: ref * (0.9 + 0.18 * intensity), activity };
 }
 
-function arrangeBar(track, grid, map, section, bar, intensity, hits, last) {
+function arrangeBar(track, grid, map, section, bar, intensity, hits, last, loop) {
   const { events, energy, sampleRate, duration } = track;
   const { beats, hyper, speed } = map;
   const start = beatAt(map, beats * bar);
@@ -367,6 +376,7 @@ function arrangeBar(track, grid, map, section, bar, intensity, hits, last) {
   };
   if (hyper) hyperpopBar({ map, bar, density, activity, slots, end, add, planned,
     protectedTimes: grid.protectedTimes, local, sampleRate });
+  if (loop) loopBar(loop, { track, grid, map, bar, activity, section, density, ref, slots, end, planned, audible });
   if (map.poly) crossRhythm({ map, bar, density, add, beat: i => beatAt(map, beats * bar + i) });
   // Check spacing in time order (priority order above is intentionally different).
   for (const h of planned.sort((a, b) => a.frame - b.frame)) {
@@ -382,23 +392,25 @@ export function arrange(track, grid, intensity, options = DEFAULT_MIX) {
   // finished notes once, without snapping them back onto the recording.
   const base = grid.nudge ? { ...grid, anchor: grid.anchor - grid.nudge, nudge: 0 } : grid;
   const map = layout(track.duration, base);
-  map.hyper = options.style === 'hyperpop';
+  map.hyper = isHyper(options.style);
   map.speed = playbackSpeed(options);
   map.poly = options.poly ? (options.poly === 5 ? 5 : map.beats === 3 ? 4 : 3) : 0;
   map.polyLevel = options.polyLevel ?? DEFAULT_MIX.polyLevel;
   const hits = [];
   const last = { snare: -Infinity, hat: -Infinity, kick: -Infinity, perc: -Infinity };
   const section = songContext(track, map);
-  for (let i = 0; i < map.count; i++) arrangeBar(track, grid, map, section, i, intensity, hits, last);
+  const loop = map.hyper ? newLoop({ ...DEFAULT_MIX, ...options }) : null;
+  for (let i = 0; i < map.count; i++) arrangeBar(track, grid, map, section, i, intensity, hits, last, loop);
   if (map.hyper) map.division *= 2;
+  const delta = Math.round((grid.nudge || 0) * track.sampleRate);
+  if (loop) finishLoop(loop, delta, track.length);
   if (grid.nudge) {
-    const delta = Math.round(grid.nudge * track.sampleRate);
     for (const hit of hits) hit.frame += delta;
     const inside = hits.filter(h => h.frame >= 0 && h.frame < track.length);
     map.start += grid.nudge;
     if (map.points) map.points = map.points.map(t => t + grid.nudge);
     if (map.upbeats) map.upbeats = map.upbeats.map(t => t + grid.nudge);
-    return { map, hits: inside };
+    return { map, hits: inside, loop };
   }
-  return { map, hits };
+  return { map, hits, loop };
 }

@@ -15,7 +15,7 @@ for (let i = 0; i < SIZE; i++) {
   }
 }
 
-function transform(pcm) {
+export function transform(pcm) {
   const re = new Float32Array(SIZE), im = new Float32Array(SIZE);
   const run = start => {
     im.fill(0);
