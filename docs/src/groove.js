@@ -2,13 +2,12 @@ import { hyperpopBar, crossRhythm } from './styles.js';
 import { finishLoop, loopBar, newLoop } from './loop.js';
 
 export const DRUMS = ['snare', 'kick', 'hat'];
-export const LANES = [...DRUMS, 'perc', 'bass'];
 export const DEFAULT_MIX = Object.freeze({
   volume: 0.75, intensity: 0.6, style: 'adaptive', speed: 1.2, poly: 0, polyLevel: 0.65,
-  bassLevel: 0.75, chaos: 0.74, take: 0
+  bassLevel: 0.75, take: 0
 });
-// Keep older Hyperpop links and callers on the same mode.
-const isHyper = style => style === 'hyperloop' || style === 'hyperpop';
+// Both faster modes use the same drum arrangement and playback clock.
+export const isHyper = style => style === 'hyperloop' || style === 'hyperpop';
 export const playbackSpeed = mix => isHyper(mix.style) ? mix.speed || 1.2 : 1;
 
 const limit = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
@@ -399,7 +398,7 @@ export function arrange(track, grid, intensity, options = DEFAULT_MIX) {
   const hits = [];
   const last = { snare: -Infinity, hat: -Infinity, kick: -Infinity, perc: -Infinity };
   const section = songContext(track, map);
-  const loop = map.hyper ? newLoop({ ...DEFAULT_MIX, ...options }) : null;
+  const loop = options.style === 'hyperloop' ? newLoop(options.take ?? DEFAULT_MIX.take) : null;
   for (let i = 0; i < map.count; i++) arrangeBar(track, grid, map, section, i, intensity, hits, last, loop);
   if (map.hyper) map.division *= 2;
   const delta = Math.round((grid.nudge || 0) * track.sampleRate);

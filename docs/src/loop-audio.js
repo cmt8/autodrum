@@ -1,4 +1,4 @@
-// Offline synthesis and song edits run in the worker, in playback frames.
+// Bass synthesis runs in the worker, in playback frames.
 // The identical routines are used for the player, master and isolated WAVs.
 const TAU = Math.PI * 2;
 const CONTROL = 32;
@@ -26,7 +26,7 @@ const growl = wave(p => 0.68 * Math.sin(4 * p + 1.4 * Math.sin(p)) +
 const bright = wave(p => 0.77 * Math.sin(7 * p + 1.1 * Math.sin(2 * p)) +
   0.43 * Math.sin(11 * p + 0.9 * Math.sin(3 * p)) + 0.24 * Math.sin(14 * p));
 
-// A single control-rate envelope shared by the kit, bass and song. Merge
+// Reduce bass briefly under kicks so they stay distinct. Merge
 // coincident kicks with a maximum so they don't punch a second hole.
 function sidechain(length, rate, frames) {
   const curve = new Float32Array(Math.ceil(length / CONTROL) + 2);
@@ -44,7 +44,7 @@ function sidechain(length, rate, frames) {
   return curve;
 }
 
-function voice(note, start, end, rate, source, bass, pump, space) {
+function voice(note, start, end, rate, source, bass, pump) {
   const length = end - start;
   if (length <= 1) return;
   const duration = length / rate;
@@ -80,7 +80,6 @@ function voice(note, start, end, rate, source, bass, pump, space) {
     controls[index + 1] = 1.12 * note.gain * sustain * (0.88 + 0.28 * attackTone) * (1 - 0.61 * pump[k]);
     controls[index + 2] = note.drive * (0.61 + 0.39 * attackTone);
     controls[index + 3] = 0.68 * sweep + 0.32 * attackTone;
-    if (space) space[k] = Math.max(space[k], sustain);
 
     // Estimate the phase of a matching low note in the actual recording.
     // Starting the sub in phase avoids random cancellations on sustained bass.
@@ -118,103 +117,21 @@ function voice(note, start, end, rate, source, bass, pump, space) {
   }
 }
 
-// A cut always reads the untouched recording. Fade the boundaries and the
-// internal retriggers, and land back at the exact outgoing sample position.
-function applyCut(out, input, edit, speed, rate, chaos) {
-  const start = Math.max(0, Math.round(edit.frame / speed));
-  const end = Math.min(input.length, Math.round(edit.end / speed));
-  const n = end - start;
-  if (n < 2) return;
-  const type = edit.type;
-  const fade = Math.min(rate * 0.007, n / 8);
-  const amount = clamp(chaos * 1.27);
-  for (let i = 0; i < n; i++) {
-    const f = i / n;
-    let pos = i, amp = 1, edge = Math.min(i, n - i - 1);
-    if (type === 'Tape stop') {
-      pos = i * (1 - 0.5 * f);
-      amp = 1 - smooth(f);
-    } else if (type === 'Slowdown') {
-      pos = i * 0.5;
-    } else if (type === 'Reverse') {
-      pos = n - i - 1;
-    } else if (type === 'Chop') {
-      const pulse = (f * 6) % 1;
-      amp = smooth(clamp((0.65 - pulse) * 8)) * smooth(clamp(pulse * 12));
-    } else {
-      const parts = type === 'Rush' ? (f < 0.5 ? 4 : f < 0.75 ? 8 : 16) :
-        type === 'Octave' ? 2 : 4;
-      const slice = Math.floor(f * parts);
-      const local = f * parts - slice;
-      edge = Math.min(edge, (n / parts) * Math.min(local, 1 - local));
-      if (type === 'Scatter') {
-        const index = [2, 0, 3, 1][slice];
-        pos = (index + (slice % 2 ? 1 - local : local)) * n / 4;
-      } else if (type === 'Octave') {
-        // Exact integer positions keep the anti-alias filter centered
-        // for odd lengths and at floating-point slice boundaries.
-        pos = (2 * i) % n;
-      } else pos = local * n / parts;
-    }
-    const frame = start + Math.min(n - 1, Math.max(0, pos));
-    const a = Math.floor(frame);
-    let x = input[a] + (frame - a) * (input[Math.min(a + 1, end - 1)] - input[a]);
-    if (type === 'Octave') {
-      x = (2 * x + input[Math.max(start, a - 1)] + input[Math.min(a + 1, end - 1)]) * 0.25;
-    }
-    const wet = amount * smooth(clamp(edge / fade));
-    out[start + i] += wet * (amp * x - input[start + i]);
-  }
-}
-
-// A centered moving average makes space in the bottom octave without
-// delaying the stereo recording. The carve opens only around bass notes.
-function duck(channel, rate, space, pump, chaos) {
-  const radius = Math.round(rate * 0.0022);
-  const scale = 1 / (2 * radius + 1);
-  const history = new Float32Array(radius + 1);
-  let sum = 0;
-  for (let j = 0; j < radius && j < channel.length; j++) sum += channel[j];
-  for (let i = 0; i < channel.length; i += CONTROL) {
-    const k = Math.floor(i / CONTROL);
-    const n = Math.min(channel.length, i + CONTROL);
-    const slope = (pump[k + 1] - pump[k]) / CONTROL;
-    const depth = (space[k + 1] - space[k]) / CONTROL;
-    let amount = pump[k], carve = space[k];
-    for (let j = i; j < n; j++) {
-      const h = j % history.length;
-      sum += (channel[j + radius] || 0) - history[h];
-      const v = history[h] = channel[j];
-      channel[j] = (v - scale * sum * carve * 0.86 * chaos) * (1 - amount * 0.40 * chaos);
-      amount += slope;
-      carve += depth;
-    }
-  }
-}
-
-export function renderLoop(song, rate, speed, loop, hits, muted = [], withEdits = true) {
-  if (!loop) return { bed: song, bass: null };
-  const length = song[0].length;
+// Only the synthesized instrument is ducked. The song is read for
+// phase alignment but never written, sliced or filtered by the synth.
+export function renderBass(song, rate, speed, loop, hits, muted = []) {
+  if (!loop) return null;
+  const bass = new Float32Array(song[0].length);
+  if (muted.includes('bass')) return bass;
   const kicks = loop.pumps.map(x => x / speed);
   if (!muted.includes('kick')) {
     for (const h of hits) if (h.instrument === 'kick') kicks.push(h.frame);
   }
-  const pump = sidechain(length, rate, kicks);
-  const space = new Float32Array(pump.length);
-  const bass = new Float32Array(length);
-  if (!muted.includes('bass')) {
-    for (const note of loop.notes) {
-      const start = Math.round(note.frame / speed);
-      const end = Math.min(length, Math.round(note.end / speed));
-      voice(note, start, end, rate, song, bass, pump, space);
-    }
+  const pump = sidechain(bass.length, rate, kicks);
+  for (const note of loop.notes) {
+    const start = Math.round(note.frame / speed);
+    const end = Math.min(bass.length, Math.round(note.end / speed));
+    voice(note, start, end, rate, song, bass, pump);
   }
-  if (!loop.chaos || !withEdits) return { bed: song, bass };
-  const bed = song.map(source => {
-    const out = source.slice();
-    for (const edit of loop.edits) applyCut(out, source, edit, speed, rate, loop.chaos);
-    duck(out, rate, space, pump, loop.chaos);
-    return out;
-  });
-  return { bed, bass };
+  return bass;
 }

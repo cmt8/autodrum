@@ -22,13 +22,23 @@ async function verify(browser, url) {
     assert.equal(await page.textContent('#tempo'),'120');
     assert.equal(await page.textContent('#bars'),'16');
     assert.equal(await page.locator('.snare .hit').count(),2);
-    for (const id of ['.bass','#reroll','#bass-solo','#chaos','#bass-level']) assert.ok(await page.isHidden(id));
+    assert.equal(await page.locator('#chaos').count(),0);
+    for (const id of ['.bass','#reroll','#bass-solo','#bass-level']) assert.ok(await page.isHidden(id));
+    for (const id of ['#adaptive','#hyperpop','#hyperloop']) assert.ok(await page.isVisible(id));
+    await page.evaluate(() => Promise.all([...document.images].map(img => img.decode())));
+    const discMotion = () => page.locator('#art').evaluate(el => getComputedStyle(el).animationPlayState);
+    assert.equal(await discMotion(), 'paused');
     const range = (selector,value) => page.locator(selector).evaluate((input,value) => {
       input.value=value;
       input.dispatchEvent(new Event('input',{bubbles:true}));
     },value);
-    await page.click('#play');
+    await page.click('#disc');
     await page.waitForSelector('#play[aria-label=Pause]');
+    assert.equal(await page.getAttribute('#disc','aria-label'), 'Pause track');
+    assert.equal(await discMotion(), 'running');
+    await page.emulateMedia({ reducedMotion:'reduce' });
+    assert.equal(await page.locator('#art').evaluate(el => getComputedStyle(el).animationName), 'none');
+    await page.emulateMedia({ reducedMotion:'no-preference' });
     await page.waitForFunction(()=>document.getElementById('elapsed').textContent==='0:01');
     for (const mode of ['original','drums','enhanced']) {
       await page.click('[data-mode='+mode+']');
@@ -36,6 +46,8 @@ async function verify(browser, url) {
       assert.equal(await page.getAttribute('#play','aria-label'),'Pause');
     }
     await page.click('#play');
+    assert.equal(await page.getAttribute('#disc','aria-label'), 'Play track');
+    assert.equal(await discMotion(), 'paused');
     await page.click('#rewind');
     await page.click('#bar-next');
     assert.equal(await page.textContent('#elapsed'),'0:02');
@@ -118,6 +130,7 @@ async function verify(browser, url) {
     await ready();
     assert.equal(await page.textContent('#channels'),'Mono');
     assert.equal(await page.textContent('#format'),'WAV');
+    assert.ok(await page.locator('#art').evaluate(el => getComputedStyle(el).backgroundImage.includes('conic-gradient')));
     assert.equal(await page.textContent('#tempo'),'120');
     await page.click('#import');
     await page.click('#demo');
@@ -167,23 +180,53 @@ async function verify(browser, url) {
     assert.equal(await page.inputValue('#speed'), '120');
     assert.equal(await page.locator('.kick .step').count(), 32);
     assert.ok(await page.isHidden('.perc'));
+    for (const id of ['.bass','#reroll','#bass-solo','#bass-level','#section-label']) assert.ok(await page.isHidden(id));
+    assert.equal(await page.getAttribute('#hyperpop','aria-pressed'),'true');
+    assert.equal(await page.getAttribute('#hyperloop','aria-pressed'),'false');
+    await page.click('#polyrhythm');
+    await rendered();
+    await page.click('#export');
+    const popMix = await wav('download-mix', 22.5 / 1.2);
+    const popStem = await wav('download-stem', 22.5 / 1.2);
+    assert.match(popStem.name, /Hyperpop 1\.20x - 3 over 4 - Drums/);
+    assert.equal(await page.locator('#download-bass, #download-bed').count(),0);
+    await page.click('#close');
+    await page.click('#hyperloop');
+    await rendered();
+    assert.equal(await page.getAttribute('#hyperpop','aria-pressed'),'false');
+    assert.equal(await page.getAttribute('#hyperloop','aria-pressed'),'true');
     assert.equal(await page.textContent('#take'), 'Take 1');
     assert.equal(await page.textContent('#bass-val'), '75%');
-    assert.equal(await page.textContent('#chaos-val'), '74%');
     assert.equal(await page.textContent('#section-label'), 'Drop');
     assert.equal(await page.locator('.bass .step').count(), 32);
     assert.ok(await page.locator('#bass-notes .note').count() > 2);
     assert.ok(await page.isVisible('#bass-solo'));
-    await page.click('#polyrhythm');
-    await rendered();
     assert.equal(await page.getAttribute('#polyrhythm', 'aria-checked'), 'true');
     assert.equal(await page.locator('.perc .hit').count(), 3);
+    // Inspect only the waveform, excluding the live playhead and hover overlay.
+    const waveform = () => page.locator('#waveform').evaluate(canvas => canvas.toDataURL());
+    const songWave = await waveform();
+    await page.click('[data-mode=drums]');
+    const drumWave = await waveform();
+    assert.ok(drumWave !== songWave);
+    await page.click('#bass-solo');
+    const bassWave = await waveform();
+    assert.ok(bassWave !== drumWave && bassWave !== songWave);
+    await range('#bass-level','0');
+    const silentWave = await waveform();
+    assert.ok(silentWave !== bassWave);
+    await range('#bass-level','75');
+    assert.ok(await waveform() === bassWave);
+    await page.click('[data-mode=enhanced]');
+    assert.ok(await waveform() === songWave);
     await page.click('#export');
     const hyperMix = await wav('download-mix', 22.5 / 1.2);
     const hyperStem = await wav('download-stem', 22.5 / 1.2);
     const bass = await wav('download-bass', 22.5 / 1.2);
     const bed = await wav('download-bed', 22.5 / 1.2);
     assert.match(hyperStem.name, /Hyperloop 1\.20x - Take 1 - 3 over 4 - Drums/);
+    assert.match(bed.name, /Song only/);
+    assert.ok(!hyperMix.raw.equals(popMix.raw));
     assert.equal(hyperStem.samples.length, Math.round(denseStem.samples.length / 1.2));
     assert.equal(bass.channels, 1);
     assert.equal(bass.samples.length, hyperStem.samples.length);
@@ -212,22 +255,22 @@ async function verify(browser, url) {
     await page.click('.bass .isolate');
     await rendered();
     assert.ok(await page.isVisible('.bass.silent'));
+    await page.click('#bass-solo');
+    assert.ok(await waveform() === silentWave, 'Muted bass should show silence');
+    await page.click('[data-mode=enhanced]');
     await page.click('#export');
     assert.match(await page.textContent('#export-warning'), /Bass will be silent/);
     await wav('download-bass', 22.5 / 1.2, true);
     await page.click('#close');
     await page.click('.bass .isolate');
     await range('#bass-level','0');
-    await range('#chaos','0');
     await rendered();
     assert.ok(await page.isVisible('.bass.silent'));
     await page.click('#export');
-    const clean = await wav('download-bed',22.5/1.2);
-    assert.ok(!clean.raw.equals(bed.raw));
+    const clean = await wav('download-mix',22.5/1.2);
+    assert.ok(clean.raw.equals(popMix.raw), 'Hyperloop changed the song or drums with bass turned down');
     await page.click('#close');
     await range('#bass-level','75');
-    await range('#chaos','100');
-    await range('#chaos','74');
     await rendered();
     await page.click('#export');
     const restored = await wav('download-mix',22.5/1.2);
@@ -293,20 +336,23 @@ async function verify(browser, url) {
     assert.equal(await page.getAttribute('#bass-solo','aria-pressed'), 'true');
     await page.click('#reroll');
     await rendered();
-    await page.click('#adaptive');
+    await page.click('#hyperpop');
     await rendered();
     assert.ok(await page.isHidden('#bass-solo'));
     assert.ok(await page.isHidden('.bass'));
     assert.equal(await page.getAttribute('[data-mode=enhanced]','aria-pressed'), 'true');
+    assert.equal(await page.inputValue('#speed'), '150');
+    await page.click('#adaptive');
+    await rendered();
     assert.equal(await page.getAttribute('#play','aria-label'), 'Pause');
     const log = await page.evaluate(() => window.voiceTimes);
     const starts = log.filter(x => x[0] === 'start'), stops = log.filter(x => x[0] === 'stop');
-    assert.equal(starts.length, 10); // Two four-voice remixes, then dry song and drums.
+    assert.equal(starts.length, 10); // Two three-voice bass takes, then Hyperpop and Adaptive.
     assert.equal(stops.length, 8);
     const [, at, offset] = starts[0];
-    for (const [i, speed] of [[4,1.5], [8,1]]) {
+    for (const [i, speed] of [[3,1.5], [6,1.5], [8,1]]) {
       const [, time, position] = starts[i];
-      assert.ok(stops[i-4][1] > time, 'audio gap when switching arrangements');
+      assert.ok(stops[i-1][1] > time, 'audio gap when switching arrangements');
       assert.ok(Math.abs(position*speed - (offset+time-at)*1.5) < 1/44100, 'song position drifted');
     }
     await page.click('#play');
@@ -328,7 +374,7 @@ async function verify(browser, url) {
     const reset = await wav('download-mix', 22.5);
     assert.ok(denseMix.raw.equals(reset.raw), 'reset left a stale song or drum part');
     await page.click('#close');
-    console.log('Verified Hyperloop, three aligned stems, take recall, speed changes, polyrhythms, mutes and reset.');
+    console.log('Verified distinct Hyperpop and Hyperloop modes, synchronized stems, take recall, speed, polyrhythms and reset.');
     if(!offline) {
       await page.goto(url+'?demo=dense&mode=hyperpop&poly=3');
       await ready();
@@ -336,14 +382,16 @@ async function verify(browser, url) {
       assert.equal(await page.textContent('#tempo'), '153.6');
       assert.equal(await page.getAttribute('#hyperpop','aria-pressed'), 'true');
       assert.equal(await page.getAttribute('#polyrhythm','aria-checked'), 'true');
+      assert.ok(await page.isHidden('.bass'));
       await page.goto(url+'?demo=dense&mode=hyperloop&poly=5&take=8&chaos=100');
       await ready();
       assert.equal(await page.textContent('#take'),'Take 8');
-      assert.equal(await page.textContent('#chaos-val'),'100%');
-      assert.equal(await page.getAttribute('#hyperpop','aria-pressed'), 'true');
+      assert.equal(await page.locator('#chaos').count(),0);
+      assert.equal(await page.getAttribute('#hyperloop','aria-pressed'), 'true');
+      assert.ok(await page.isVisible('.bass'));
       assert.equal(await page.locator('.perc .step').count(),5);
     } else {
-      await page.click('#hyperpop');
+      await page.click('#hyperloop');
       await page.click('#polyrhythm');
       await rendered();
     }
@@ -358,8 +406,11 @@ async function verify(browser, url) {
     for (const [width,height] of [[1440,900],[1280,720],[912,768],[768,1024],[731,844],[414,896],[390,844],[320,656]]) {
       await page.setViewportSize({width,height});
       const fits = await page.evaluate(() => document.documentElement.scrollWidth===innerWidth &&
-        [...document.querySelectorAll('header button, .instrument, .switcher, .card, #speed, #polyrhythm, #ratio, #reroll, #chaos, #bass-level')].every(el=>el.getBoundingClientRect().right <= innerWidth));
+        [...document.querySelectorAll('header button, .instrument, .switcher, .deck, #speed, #polyrhythm, #ratio, #reroll, [data-style], #bass-level')].every(el=>el.getBoundingClientRect().right <= innerWidth));
       assert.ok(fits,'Horizontal overflow at '+width);
+      const overlaps = await page.locator('.pattern-line:visible').evaluateAll(rows => rows.some(row =>
+        row.querySelector('.steps').getBoundingClientRect().right > row.querySelector('.isolate').getBoundingClientRect().left));
+      assert.ok(!overlaps, 'Mute button overlaps the pattern at '+width);
     }
     assert.deepEqual(errors,[]);
     assert.ok(requests.every(([method,target])=>method==='GET' &&

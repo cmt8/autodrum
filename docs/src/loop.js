@@ -3,7 +3,6 @@
 // frames once, at the same speed as the sampled drum part.
 const clamp = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
 const distance = (a, b) => ((a - b + 18) % 12 + 12) % 12 - 6;
-const edits = ['Stutter', 'Reverse', 'Octave', 'Tape stop', 'Chop', 'Slowdown', 'Scatter', 'Rush'];
 const names = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
 
 export function noteName(hz) {
@@ -50,20 +49,16 @@ function contour(harmony, start, stop, first, hz, upper) {
   return curve;
 }
 
-export function newLoop(options) {
-  return {
-    chaos: clamp(options.chaos), take: options.take,
-    notes: [], edits: [], pumps: [], sections: [], origin: null
-  };
+export function newLoop(take) {
+  return { take, notes: [], pumps: [], sections: [], origin: null };
 }
 
-// Each section gets a contour, including space before a drop. A change of
-// take rotates the answers and edits while retaining the detected music.
+// Vary the rhythm and octave accents without changing the drum arrangement.
 export function loopBar(loop, { track, grid, map, bar, activity, section, density,
   ref, slots, end, planned, audible }) {
   const { sampleRate, harmony } = track;
   const { beats, speed } = map;
-  const { chaos, take } = loop;
+  const { take } = loop;
   const division = map.division * 2;
   const count = division * beats;
   const frame = t => Math.round(t * sampleRate);
@@ -98,37 +93,6 @@ export function loopBar(loop, { track, grid, map, bar, activity, section, densit
     if (s.kick > 0.6 && s.snare < 0.74 && live(s.at)) loop.pumps.push(frame(s.at));
   }
 
-  // Put edits on phrase boundaries, leaving complete uncut bars in between.
-  // Only use material from inside this window. Never borrow across a rest.
-  let ending;
-  const cut = (startStep, endStep, type) => {
-    const start = time(startStep), stop = time(endStep);
-    if (stop > section.tail || (stop - start) / speed < 0.078) return;
-    if (grid.spans?.length && !grid.spans.some(([lo, hi]) => start >= lo && stop <= hi)) return;
-    for (let j = startStep; j < endStep; j++) if (!live(time(j))) return;
-    const edit = { frame: frame(start), end: frame(stop), bar, type };
-    if (endStep === count) ending = edit;
-    loop.edits.push(edit);
-  };
-  if (chaos > 0) {
-    const regular = phase % 2 === 1 || (drop && chaos >= 0.52);
-    if (fill || (regular && chaos >= 0.26) || chaos >= 0.86) {
-      const palette = [0, 2, 5, 1, 4, 6, 7, 3];
-      // An extra accent in the last beat favors a different slice on
-      // drum-heavy bars. Leave the build's tape stop as a recurring cue.
-      const lastBeat = slots.slice(-map.division);
-      const accent = lastBeat.some(s => s.kick > 0.63 || s.snare > 0.63);
-      const shift = build ? 0 : accent ? 2 : grid.tonal ? 3 : 0;
-      const type = edits[(palette[phase] + pick + shift) % edits.length];
-      const span = fill && chaos > 0.83 ? 2 * division :
-        fill || phase % 2 === 1 ? division : division / 2;
-      cut(count - span, count, type);
-    }
-    if (chaos >= 0.88 && !quiet && (bar + take) % 2 && beats === 4) {
-      cut(division, division * 1.5, edits[(phase + pick + 3) % edits.length]);
-    }
-  }
-
   if (!harmony) return;
   const at = t => clamp(Math.round(t * harmony.fps), 0, harmony.pitch.length - 1);
   const pitchAt = t => harmony.pitch[at(t)];
@@ -138,7 +102,7 @@ export function loopBar(loop, { track, grid, map, bar, activity, section, densit
     if ((punches.get(step)?.accent || 0) >= accent) return;
     punches.set(step, { step, accent, upper, short });
   };
-  const push = 0.64 * density + 0.36 * chaos;
+  const push = 0.7 * density + 0.22 * Math.min(activity, 1);
   const upbeat = 4; // second eighth or late triplet
   for (let beat = 0; beat < beats; beat++) {
     const start = beat * division;
@@ -173,7 +137,8 @@ export function loopBar(loop, { track, grid, map, bar, activity, section, densit
   }
 
   const pattern = [...punches.values()].sort((a, b) => a.step - b.step);
-  const rest = ending && (build || ending.type === 'Tape stop');
+  // Let the synth breathe before a drop. The recording keeps playing.
+  const cutoff = build ? time(count - division / 2) : end;
   for (let j = 0; j < pattern.length; j++) {
     const { step, accent, upper, short } = pattern[j];
     const start = time(step);
@@ -181,7 +146,7 @@ export function loopBar(loop, { track, grid, map, bar, activity, section, densit
     const maxSteps = quiet ? division * 2 : short ? 2 : drop ? division : division + 2;
     const sustain = quiet ? 0.97 : short ? 0.73 : fill ? 0.81 : 0.92;
     let stop = start + sustain * (Math.min(next, time(step + maxSteps)) - start);
-    stop = Math.min(stop, section.tail, track.duration, rest ? ending.frame / sampleRate : Infinity);
+    stop = Math.min(stop, section.tail, track.duration, cutoff);
     if (grid.spans?.length) {
       const span = grid.spans.find(([lo, hi]) => start >= lo && start < hi);
       if (span) stop = Math.min(stop, span[1]);
@@ -200,7 +165,7 @@ export function loopBar(loop, { track, grid, map, bar, activity, section, densit
     loop.notes.push({
       frame: frame(start), end: frame(stop), bar, step, hz, gain,
       from: glide ? previous.to : hz, to: curve?.at(-1) ?? hz, curve,
-      drive: clamp(0.15 + chaos * (quiet ? 0.32 : drop ? 0.86 : 0.63) + 0.09 * (j % 3)),
+      drive: (quiet ? 0.26 : drop ? 0.60 : 0.46) + 0.06 * (j % 3),
       slide: !!glide, upper
     });
   }
@@ -209,7 +174,6 @@ export function loopBar(loop, { track, grid, map, bar, activity, section, densit
 export function finishLoop(loop, delta, length) {
   const move = events => events.map(e => ({ ...e, frame: e.frame + delta, end: Math.min(length, e.end + delta) }))
     .filter(e => e.frame >= 0 && e.end > e.frame);
-  loop.edits = move(loop.edits).sort((a, b) => a.frame - b.frame);
   loop.notes = move(loop.notes);
   // Adjacent bars can have slightly different detected push or pull.
   // Let the previous envelope finish before the next attack starts.

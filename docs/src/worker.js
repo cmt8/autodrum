@@ -1,7 +1,7 @@
-import { analyze } from './analysis.js';
+import { analyze, waveform } from './analysis.js';
 import { applyEnvelope, encodeWav, headroom, prepareMix, remixPeaks, renderDrums } from './render.js';
 import { playbackHits, speedUp } from './resample.js';
-import { renderLoop } from './loop-audio.js';
+import { renderBass } from './loop-audio.js';
 
 let channels, rate, kit, current;
 
@@ -37,17 +37,19 @@ self.onmessage = ({ data }) => {
         const song = current?.speed === speed ? current.song : speedUp(channels, speed);
         const hits = playbackHits(data.hits, speed);
         const drums = renderDrums(song[0].length, kit, hits, muted);
-        const { bed, bass } = renderLoop(song, rate, speed, loop, hits, muted);
-        const prepared = prepareMix(bed, drums, rate);
-        const peaks = remixPeaks(prepared.peaks, song, bed, drums, bass);
+        const bass = renderBass(song, rate, speed, loop, hits, muted);
+        const prepared = prepareMix(song, drums, rate);
+        const peaks = remixPeaks(prepared.peaks, song, drums, bass);
         current = { peaks, envelope: prepared.envelope, hits, muted, speed, song, loop };
         // Compare against the player, not the last worker job. A newer
         // edit can supersede a render before the player ever receives it.
         const audio = speed === sourceSpeed ? [] : song.map(x => x.slice());
-        const edited = bed === song ? [] : bed;
-        const transfers = [drums, ...audio, ...edited];
-        if (bass) transfers.push(bass);
-        reply({ drums, peaks, speed, audio, edited, bass }, transfers.map(x => x.buffer));
+        // Use the rendered stems for the solo displays, including mutes
+        // and rests. Keep the peak scans off the playback thread.
+        const previews = { drums: waveform(drums), bass: bass && waveform(bass) };
+        const transfers = [drums, previews.drums, ...audio];
+        if (bass) transfers.push(bass, previews.bass);
+        reply({ drums, peaks, speed, audio, bass, previews }, transfers.map(x => x.buffer));
         break;
       }
       case 'export': {
@@ -55,10 +57,10 @@ self.onmessage = ({ data }) => {
         const { volume, bassLevel, part } = data;
         const drums = part === 'drums' || part === 'mix' ? renderDrums(song[0].length, kit, hits, muted) : null;
         if (drums) applyEnvelope(drums, envelope);
-        const { bed, bass } = part === 'drums' ? { bed: song, bass: null } :
-          renderLoop(song, rate, speed, loop, hits, muted, part !== 'bass');
+        const bass = part === 'mix' || part === 'bass' ?
+          renderBass(song, rate, speed, loop, hits, muted) : null;
         const gain = headroom(peaks, volume, bassLevel);
-        const wav = encodeWav(bed, drums, rate, volume, gain, part, bass, bassLevel);
+        const wav = encodeWav(song, drums, rate, volume, gain, part, bass, bassLevel);
         reply(wav, [wav]);
         break;
       }

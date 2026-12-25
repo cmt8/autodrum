@@ -40,7 +40,7 @@ function envelope(x, rate, hop, frequency, q) {
   return frames;
 }
 
-function waveform(x) {
+export function waveform(x) {
   const count = Math.min(8192, Math.floor(x.length / 8));
   const peaks = new Float32Array(count);
   for (let i = 0, s = 0; i < count; i++) {

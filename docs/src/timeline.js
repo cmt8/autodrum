@@ -1,4 +1,4 @@
-import { barAt, beatAt, stepAt, stepPosition, LANES } from './groove.js';
+import { barAt, beatAt, stepAt, stepPosition } from './groove.js';
 import { noteName } from './loop.js';
 
 export const timecode = seconds => {
@@ -23,7 +23,20 @@ export class Timeline {
   constructor(seek) {
     const pointer = e => {
       const x = e.clientX - this.root.getBoundingClientRect().left;
-      return bound((x - this.pad) / this.span);
+      const fraction = bound((x - this.pad) / this.span);
+      // A bar line can fall between two pixels. Resolve a click on the
+      // line to its downbeat, with a short time cap on long recordings.
+      const { map } = this.pattern, { duration } = this.track;
+      const seconds = duration * fraction;
+      const bar = barAt(seconds, map);
+      const tolerance = Math.min(map.beat / 16, duration / this.span);
+      if (fraction > 0 && fraction < 1) {
+        for (const index of [bar, bar + 1]) {
+          const beat = beatAt(map, index * map.beats);
+          if (beat >= 0 && beat < duration && Math.abs(beat - seconds) <= tolerance) return beat / duration;
+        }
+      }
+      return fraction;
     };
     const scrub = e => {
       if (!this.track) return;
@@ -48,13 +61,26 @@ export class Timeline {
     document.fonts.ready.then(() => this.draw());
   }
 
-  setTrack(track) {
+  setTrack(track, previews) {
+    this.previews = previews;
+    this.solo = null;
+    this.silent = false;
     this.track = track;
     this.time = 0;
     this.timeLabel = null;
     const sorted = track.peaks.slice().sort();
     this.normal = sorted[Math.floor(0.995 * sorted.length)] || 1;
     this.dense = sorted[sorted.length >> 1] > 0.57 * this.normal;
+  }
+
+  listen(mode, mix, previews = this.previews) {
+    this.previews = previews;
+    const solo = previews?.[mode] || null;
+    const silent = (mode === 'drums' && !mix.volume) || (mode === 'bass' && !mix.bassLevel);
+    if (solo === this.solo && silent === this.silent) return;
+    this.solo = solo;
+    this.silent = silent;
+    this.draw();
   }
 
   setPattern(pattern, muted, bassLevel) {
@@ -64,11 +90,12 @@ export class Timeline {
     $('duration').textContent = timecode(Math.round(duration));
     this.timeLabel = null;
     $('patterns').classList.toggle('rapid', hyper);
+    this.rows.find(row => row.dataset.drum === 'bass').hidden = !pattern.loop;
     if (division !== this.pattern?.map.division || beats !== this.pattern?.map.beats ||
         poly !== this.pattern?.map.poly) {
       for (const row of this.rows) {
         const cross = row.dataset.drum === 'perc';
-        row.hidden = cross ? !poly : row.dataset.drum === 'bass' && !hyper;
+        if (cross) row.hidden = !poly;
         const steps = row.querySelector('.steps');
         steps.replaceChildren();
         const count = cross ? poly : beats * division;
@@ -87,10 +114,8 @@ export class Timeline {
     this.measures = Array.from({ length: pattern.map.count }, () => []);
     for (const hit of pattern.hits) this.measures[hit.bar].push(hit);
     this.notes = this.measures.map(() => []);
-    this.edits = this.measures.map(() => []);
     if (pattern.loop) {
       for (const note of pattern.loop.notes) this.notes[note.bar].push(note);
-      for (const edit of pattern.loop.edits) this.edits[edit.bar].push(edit);
     }
     $('bars').textContent = pattern.map.count;
     this.currentBar = this.currentStep = this.currentCross = -1;
@@ -101,57 +126,44 @@ export class Timeline {
 
   draw() {
     if (!this.track || !this.pattern) return;
-    const width = this.root.clientWidth, height = this.root.clientHeight;
+    // The responsive deck can have a fractional width. Keep the pointer,
+    // canvas and sample cursor in the same CSS coordinate system.
+    const { width, height } = this.root.getBoundingClientRect();
     if (!width || !height) return;
     const scale = Math.min(3, window.devicePixelRatio || 1);
     this.canvas.width = Math.round(width * scale);
     this.canvas.height = Math.round(height * scale);
     const ctx = this.canvas.getContext('2d');
-    ctx.scale(scale, scale);
-    const { duration, peaks, sampleRate } = this.track;
-    const { hits, map } = this.pattern;
-    this.pad = width < 500 ? 12 : 17;
+    ctx.scale(this.canvas.width / width, this.canvas.height / height);
+    const { duration, energy } = this.track;
+    const { map } = this.pattern;
+    const peaks = this.solo || this.track.peaks;
+    const dense = this.dense && !this.solo;
+    const normal = this.solo ? Math.max(...peaks) || 1 : this.normal;
+    this.pad = 4;
     this.span = width - 2 * this.pad;
     const { span, pad } = this;
 
-    // Beat lines thin out on long songs. The top ruler always stays in seconds.
+    // Beat ticks sit above the waveform. On long tracks, skip marks that would merge.
     const beatPixels = map.beat / duration * span;
     const skip = beatPixels >= 9 ? 1 : map.beats * Math.max(1, Math.ceil(7 / beatPixels));
     for (let i = 0; i < map.count * map.beats; i += skip) {
       const t = beatAt(map, i);
       if (t < 0 || t > duration) continue;
       const x = Math.round(this.x(t / duration));
-      ctx.fillStyle = i % map.beats === 0 ? '#ffffff12' : '#ffffff08';
-      ctx.fillRect(x, 26, 1, height - 26);
-      ctx.fillStyle = i % map.beats === 0 ? '#ffffff47' : '#ffffff25';
-      ctx.fillRect(x, 25, 1, i % map.beats === 0 ? 6 : 3);
+      const first = i % map.beats === 0;
+      ctx.fillStyle = first ? '#9ea6b8' : '#cdd1dd';
+      ctx.fillRect(x, 6, 1, first ? 7 : 3);
     }
-    const outputTime = duration / map.speed;
-    const interval = [1, 2, 4, 5, 8, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600, 1200, 3600]
-      .find(n => n * span / outputTime >= (width < 500 ? 58 : 92)) || 3600;
-    ctx.font = '500 ' + (width < 500 ? 10 : 11) + 'px Plex, monospace';
-    ctx.fillStyle = '#9598a2';
-    ctx.textBaseline = 'middle';
-    for (let t = 0; t <= outputTime + 0.01; t += interval) {
-      const x = this.x(t / outputTime);
-      ctx.textAlign = t === 0 ? 'left' : x > width - 32 ? 'right' : 'center';
-      ctx.fillText(timecode(t), x, 15);
-    }
-
-    const center = (height + (map.hyper ? 7 : 11)) / 2;
-    const half = (height - (map.hyper ? 69 : 61)) / 2;
-    const bars = Math.floor(span / (width < 560 ? 2.5 : 3.25));
+    const center = height / 2 + 5;
+    const half = Math.max(1, center - 20);
+    const bars = Math.max(1, Math.floor(span / (width < 560 ? 2.7 : 3.7)));
     const stride = span / bars;
-    const weight = Math.max(1, stride - (width < 560 ? 0.82 : 1));
-    const gradient = ctx.createLinearGradient(0, center - half, 0, center + half);
-    gradient.addColorStop(0, map.hyper ? '#ffc797' : '#ffb07b');
-    gradient.addColorStop(0.42, map.hyper ? '#ff7e78' : '#ff8046');
-    gradient.addColorStop(0.53, map.hyper ? '#ff659d' : '#ff7639');
-    gradient.addColorStop(1, map.hyper ? '#bc7bff' : '#ec5526');
-    ctx.fillStyle = gradient;
+    const weight = Math.max(1, stride - (width < 560 ? 1 : 1.4));
+    const style = getComputedStyle(this.root);
+    ctx.fillStyle = style.getPropertyValue('--accent').trim();
     // A peak-only waveform becomes a solid rectangle on a limited master.
     // Use the local RMS contour for contrast when most peaks approach full scale.
-    const { energy } = this.track;
     const contour = new Float32Array(bars);
     for (let i = 0; i < bars; i++) {
       let peak = 0, mean = 0;
@@ -161,9 +173,9 @@ export class Timeline {
         peak = Math.max(peak, peaks[k]);
         mean += peaks[k];
       }
-      const linear = (0.7 * peak + 0.3 * mean / (end - start)) / this.normal;
+      const linear = (0.7 * peak + 0.3 * mean / (end - start)) / normal;
       contour[i] = linear;
-      if (this.dense) {
+      if (dense) {
         const left = Math.floor(i * energy.length / bars);
         const right = Math.ceil((i + 1) * energy.length / bars);
         let sum = 0;
@@ -171,47 +183,18 @@ export class Timeline {
         contour[i] = 0.18 * linear + 0.82 * Math.sqrt(sum / (right - left));
       }
     }
-    const sorted = this.dense ? contour.slice().sort() : null;
+    const sorted = dense ? contour.slice().sort() : null;
     const ceiling = sorted?.[Math.floor(bars * 0.99)] || 1;
     const exponent = sorted ? Math.min(4.8, Math.max(0.82,
       Math.log(0.68) / Math.log(Math.min(0.99, sorted[bars >> 1] / ceiling)))) : 0.51;
     for (let i = 0; i < bars; i++) {
-      const h = Math.max(1, Math.pow(bound(contour[i] / ceiling), exponent) * half);
+      const h = this.silent ? 1 : Math.max(1, Math.pow(bound(contour[i] / ceiling), exponent) * half);
       const x = pad + (i + 0.5) * stride;
       ctx.beginPath();
       ctx.roundRect(x - weight / 2, center - h, weight, h * 2, weight / 2);
       ctx.fill();
     }
 
-    // Compact lanes share the pattern colors. Accumulate very dense
-    // recordings into a single mark per pixel to keep the overview legible.
-    const colors = this.rows.map(row => getComputedStyle(row).getPropertyValue('--hit').trim());
-    const previous = LANES.map(() => -5);
-    const mark = Math.max(1, Math.min(4, beatPixels * 0.3));
-    for (const hit of hits) {
-      if (!hit.gain || this.muted.has(hit.instrument)) continue;
-      const lane = LANES.indexOf(hit.instrument);
-      const x = Math.round(this.x(hit.frame / sampleRate / duration));
-      if (previous[lane] === x) continue;
-      previous[lane] = x;
-      ctx.fillStyle = colors[lane];
-      ctx.globalAlpha = (hit.support ? 0.48 : 0.82) * Math.min(1, 0.44 + beatPixels / 8);
-      ctx.fillRect(x - mark / 2, height - (map.poly ? 21 : 18) - (map.hyper ? 4 : 0) + 4 * lane, mark, 2);
-    }
-    if (map.hyper) {
-      const pixels = span / (sampleRate * duration);
-      ctx.globalAlpha = Math.min(0.85, 0.45 + beatPixels / 12);
-      ctx.fillStyle = '#fc81bc';
-      for (const edit of this.pattern.loop.edits) {
-        ctx.fillRect(pad + pixels * edit.frame, 27, Math.max(1, (edit.end - edit.frame) * pixels), 2);
-      }
-      ctx.fillStyle = colors[LANES.indexOf('bass')];
-      if (!this.bassOff) for (const note of this.pattern.loop.notes) {
-        ctx.fillRect(pad + pixels * note.frame, height - 9 - Number(note.upper),
-          Math.max(0.65, (note.end - note.frame) * pixels - 1), 2);
-      }
-    }
-    ctx.globalAlpha = 1;
     this.update(this.time, this.playing);
   }
 
@@ -256,17 +239,8 @@ export class Timeline {
     const step = playing ? stepAt(time, map, bar) : -1;
     const cross = playing && map.poly ? stepAt(time, map, bar, true) : -1;
     const change = this.currentBar !== bar;
-    if (map.hyper) {
-      const frame = time * this.track.sampleRate;
-      const edit = this.edits[bar].find(e => frame >= e.frame && frame < e.end);
-      const section = edit?.type || this.pattern.loop.sections[bar] || 'Rest';
-      if (section !== this.section) {
-        this.section = section;
-        $('section-label').classList.toggle('effect', Boolean(edit));
-        $('section-label').textContent = section;
-      }
-    }
     if (change) {
+      if (this.pattern.loop) $('section-label').textContent = this.pattern.loop.sections[bar] || 'Rest';
       this.currentBar = bar;
       $('bar').textContent = bar + 1;
       $('bar-prev').disabled = bar === 0;

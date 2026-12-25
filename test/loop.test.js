@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyzeHarmony } from '../docs/src/harmony.js';
 import { noteName } from '../docs/src/loop.js';
-import { renderLoop } from '../docs/src/loop-audio.js';
+import { renderBass } from '../docs/src/loop-audio.js';
 import { arrange, DEFAULT_MIX, stepPosition } from '../docs/src/groove.js';
 import { encodeWav, headroom, prepareMix, remixPeaks } from '../docs/src/render.js';
 import { rate, strike } from './fixtures.js';
@@ -72,85 +72,75 @@ test('Hyperloop follows the moving grid and transposes the bass at every availab
   }
 });
 
-test('eight repeatable takes vary the bass rhythm and cuts independently of the kit', () => {
+test('eight repeatable takes vary only the bass part, leaving the Hyperpop kit in place', () => {
   const track = trackOf();
-  const create = (take, chaos = 0.74) => arrange(track, track.grid, 0.6, { ...hyper, take, chaos });
+  const create = take => arrange(track, track.grid, 0.6, { ...hyper, take });
   const original = create(0);
-  const rhythms = new Set(), sequences = new Set();
+  const pop = arrange(track, track.grid, 0.6, { ...hyper, style: 'hyperpop' });
+  assert.equal(pop.loop, null);
+  assert.deepEqual(pop.hits, original.hits);
+  assert.deepEqual(pop.map, original.map);
+  const rhythms = new Set();
   for (let take = 0; take < 8; take++) {
     const { loop, hits } = create(take);
     rhythms.add(loop.notes.map(n => n.frame).join(','));
-    sequences.add(loop.edits.map(e => e.type).join(','));
+    assert.ok(!('edits' in loop));
     assert.deepEqual(hits, original.hits);
     assert.deepEqual(create(take).loop, loop);
     for (const section of ['Drop','Bounce','Build','Glide','Fill']) assert.ok(loop.sections.includes(section));
   }
   assert.equal(rhythms.size, 8);
-  assert.equal(sequences.size, 8);
-  const wild = create(0, 1);
-  assert.ok(wild.loop.edits.length > original.loop.edits.length);
-  assert.equal(create(0, 0).loop.edits.length, 0);
-  assert.deepEqual(wild.hits, original.hits);
 });
 
-test('nudge shifts the entire remix once, and every bass note and edit respects active spans', () => {
+test('nudge shifts the entire bassline once, and every note respects active spans', () => {
   for (const beats of [3, 4]) for (const triplets of [false, true]) {
     const track = trackOf(beats, triplets);
     const grid = { ...track.grid, spans: [[0.5, 6.9], [8.4, 12.1], [12.15, track.duration - 0.12]] };
     const create = nudge => arrange(track, { ...grid, anchor: grid.anchor + nudge, nudge }, 0.85,
-      { ...hyper, chaos: 1, speed: 1.5 }).loop;
+      { ...hyper, speed: 1.5 }).loop;
     const normal = create(0), shifted = create(0.08);
-    for (const lane of ['edits','notes']) {
-      assert.ok(normal[lane].length > 6);
-      assert.equal(normal[lane].length, shifted[lane].length);
-      for (const [i, e] of normal[lane].entries()) {
-        assert.ok(e.frame >= (normal[lane][i-1]?.end || 0));
-        assert.ok(e.end <= track.length && e.end > e.frame);
-        assert.ok(grid.spans.some(([lo, hi]) => e.frame >= Math.round(lo * rate) && e.end <= Math.round(hi * rate)));
-        assert.equal(shifted[lane][i].frame - e.frame, Math.round(0.08 * rate));
-        assert.equal(shifted[lane][i].end - e.end, Math.round(0.08 * rate));
-      }
+    assert.ok(normal.notes.length > 6);
+    assert.equal(normal.notes.length, shifted.notes.length);
+    for (const [i, e] of normal.notes.entries()) {
+      assert.ok(e.frame >= (normal.notes[i-1]?.end || 0));
+      assert.ok(e.end <= track.length && e.end > e.frame);
+      assert.ok(grid.spans.some(([lo, hi]) => e.frame >= Math.round(lo * rate) && e.end <= Math.round(hi * rate)));
+      assert.equal(shifted.notes[i].frame - e.frame, Math.round(0.08 * rate));
+      assert.equal(shifted.notes[i].end - e.end, Math.round(0.08 * rate));
     }
     track.energy.fill(0);
     assert.equal(create(0).notes.length, 0);
-    assert.equal(create(0).edits.length, 0);
   }
 });
 
 function tone(hz, n = rate, phase = 0) {
   return Float32Array.from({ length: n }, (_, i) => 0.78 * Math.sin(2 * Math.PI * hz * i / rate + phase));
 }
-const empty = { notes: [], pumps: [], edits: [], chaos: 1 };
+const empty = { notes: [], pumps: [] };
 const single = { frame: 0, end: rate, from: 55, hz: 55, to: 55, gain: 0.45, drive: 0.8, slide: false };
 const energy = x => x.reduce((sum, v) => sum + v * v, 0) / x.length;
 
-test('edits preserve stereo, are bounded, and rejoin the exact dry playback clock', () => {
-  const left = tone(223), right = left.map(x => -x);
-  const dry = [left, right];
-  const speed = 1.25;
-  const start = 8000, end = 24000;
-  const types = ['Stutter','Reverse','Slowdown','Chop','Octave','Tape stop','Rush','Scatter'];
-  const signatures = new Set();
-  for (const type of types) {
-    const edits = [{ type, frame: start * speed, end: end * speed }];
-    const play = () => renderLoop(dry, rate, speed, { ...empty, edits }, []);
-    const { bed: [a,b] } = play();
-    assert.equal(a.length, left.length);
-    assert.deepEqual(a, play().bed[0]);
-    assert.deepEqual(a.subarray(0, start + 1), left.subarray(0, start + 1));
-    assert.deepEqual(a.subarray(end - 1), left.subarray(end - 1));
-    let changed = 0, jump = 0;
-    for (let i = start; i < end; i++) {
-      assert.ok(Math.abs(a[i] + b[i]) < 1e-6);
-      jump = Math.max(jump, Math.abs(a[i] - a[i-1]));
-      if (Math.abs(a[i] - left[i]) > 0.01) changed++;
+test('the fast modes never rewrite the recording, even with legacy Chaos options', () => {
+  const track = trackOf(4, false, 4);
+  const left = tone(55, Math.round(track.length / 1.2));
+  const right = tone(125, left.length, Math.PI / 3);
+  const original = [left, right];
+  const before = original.map(x => x.slice());
+  const clean = arrange(track, track.grid, 0.6, hyper);
+  for (const chaos of [0, 0.74, 1]) {
+    const legacy = arrange(track, track.grid, 0.6, { ...hyper, chaos });
+    assert.deepEqual(legacy, clean);
+    const bass = renderBass(original, rate, 1.2, legacy.loop, []);
+    assert.ok(energy(bass) > 0.001);
+    assert.deepEqual(original, before);
+    const isolated = encodeWav(original, null, rate, 0.75, 1, 'bed', bass, 0.75);
+    const samples = new Int16Array(isolated, 44);
+    let error = 0;
+    for (let i = 0; i < samples.length; i++) {
+      error = Math.max(error, Math.abs(samples[i] - Math.round(before[i%2][i>>1]*32767)));
     }
-    assert.ok(changed > 0.20 * (end - start), type);
-    assert.ok(jump < 0.06, type + ' click at a slice boundary');
-    signatures.add(energy(a));
+    assert.equal(error, 0);
   }
-  assert.equal(signatures.size, types.length);
-  assert.deepEqual(left, tone(223));
 });
 
 test('synth attacks match the source phase, release cleanly and make space for each kick once', () => {
@@ -158,40 +148,34 @@ test('synth attacks match the source phase, release cleanly and make space for e
   for (const phase of [0, Math.PI/2, Math.PI, -Math.PI/2]) {
     const left = tone(55, rate, phase);
     const dry = [left];
-    const { bass, bed } = renderLoop(dry, rate, 1, plan, []);
+    const bass = renderBass(dry, rate, 1, plan, []);
     assert.ok(energy(bass) > 0.01);
-    assert.ok(energy(bed[0]) < energy(left) * 0.25);
+    assert.deepEqual(left, tone(55, rate, phase));
     assert.ok(bass.reduce((sum, sample, i) => sum + sample * left[i], 0) > 0);
     assert.ok(Math.abs(bass[0]) < 1e-6 && Math.abs(bass.at(-1)) < 1e-5);
-    const off = renderLoop(dry, rate, 1, plan, [], ['bass']);
-    assert.deepEqual(off.bed, dry);
-    assert.equal(energy(off.bass), 0);
-    const clean = renderLoop(dry, rate, 1, { ...plan, chaos: 0 }, []);
-    assert.equal(clean.bed, dry);
-    const isolated = renderLoop(dry, rate, 1, plan, [], [], false);
-    assert.deepEqual(isolated.bass, bass);
-    assert.equal(isolated.bed, dry);
+    const off = renderBass(dry, rate, 1, plan, [], ['bass']);
+    assert.equal(energy(off), 0);
+    assert.deepEqual(renderBass(dry, rate, 1, plan, []), bass);
     const frame = rate / 2;
     const kick = { frame, instrument: 'kick' };
-    const once = renderLoop(dry, rate, 1, plan, [kick]);
-    const twice = renderLoop(dry, rate, 1, { ...plan, pumps: [frame] }, [kick]);
-    assert.deepEqual(twice.bass, once.bass);
-    assert.deepEqual(twice.bed, once.bed);
-    assert.ok(energy(once.bass.subarray(frame, frame + 1000)) < 0.21 * energy(bass.subarray(frame, frame + 1000)));
-    assert.deepEqual(renderLoop(dry, rate, 1, plan, [kick], ['kick']).bass, bass);
-    assert.deepEqual(renderLoop(dry, rate, 1, null, [kick]), { bed: dry, bass: null });
+    const once = renderBass(dry, rate, 1, plan, [kick]);
+    const twice = renderBass(dry, rate, 1, { ...plan, pumps: [frame] }, [kick]);
+    assert.deepEqual(twice, once);
+    assert.ok(energy(once.subarray(frame, frame + 1000)) < 0.21 * energy(bass.subarray(frame, frame + 1000)));
+    assert.deepEqual(renderBass(dry, rate, 1, plan, [kick], ['kick']), bass);
+    assert.deepEqual(renderBass(dry, rate, 1, null, [kick]), null);
   }
 });
 
 test('all fader combinations protect master and solos and export aligned, additive PCM stems', () => {
   const dry = [tone(55), tone(124)];
-  const { bed, bass } = renderLoop(dry, rate, 1, { ...empty, notes:[{ ...single, gain:1.82 }] }, []);
+  const bass = renderBass(dry, rate, 1, { ...empty, notes:[{ ...single, gain:1.82 }] }, []);
   const drums = tone(133).map(v => 1.15 * v);
-  const { peaks } = prepareMix(bed, drums, rate);
-  const bounds = remixPeaks(peaks, dry, bed, drums, bass);
+  const { peaks } = prepareMix(dry, drums, rate);
+  const bounds = remixPeaks(peaks, dry, drums, bass);
   for (const volume of [0,0.22,0.75,1]) for (const level of [0,0.15,0.82,1]) {
     const gain = headroom(bounds, volume, level);
-    const read = part => new Int16Array(encodeWav(bed, drums, rate, volume, gain, part, bass, level),44);
+    const read = part => new Int16Array(encodeWav(dry, drums, rate, volume, gain, part, bass, level),44);
     const master = read('mix'), drum = read('drums'), synth = read('bass'), song = read('bed');
     assert.equal(master.length, 2 * rate);
     assert.equal(drum.length, rate);
