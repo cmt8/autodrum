@@ -1,5 +1,7 @@
 // The onset envelopes in this module use analysis frames (~5 ms).
 // The externally visible grid always uses seconds.
+import { tripleCycle } from './tempo.js';
+
 const clamp = x => Math.max(0, Math.min(x, 1));
 const beatWeights = [0.36, 0.34, 0.1, 0.2];
 
@@ -118,21 +120,79 @@ function recurrence({ low, high, combo }, fps, grid) {
   return { lag: override ? lag : base, best, override };
 }
 
+// Fast offbeat hats can outvote a second kick in a close double. In busy
+// passages also measure the *body* of the kick about 30 ms after its onset.
+// Fade that vote out again when there are only one or two attacks per beat.
+function trackingClock({ combo, air }, bass, lag) {
+  const counts = new Int32Array(combo.length + 1);
+  for (const hit of air) if (hit.strength > 0.21) counts[Math.round(hit.frame) + 1]++;
+  for (let i = 1; i < counts.length; i++) counts[i] += counts[i - 1];
+  const radius = Math.round(4 * lag);
+  const weight = combo.map((_, i) => {
+    const lo = Math.max(0, i - radius), hi = Math.min(combo.length, i + radius);
+    const density = (counts[hi] - counts[lo]) * lag / (hi - lo);
+    return clamp(density - 2);
+  });
+  if (!weight.some(x => x > 0)) return combo;
+  const body = mean(bass, 2, 3);
+  const level = body.slice().sort()[Math.floor(body.length * 0.99)] || 1;
+  return combo.map((value, i) => {
+    const energy = clamp((body[i + 6] || 0) / level - 0.52);
+    return value + 1.8 * weight[i] * energy ** 1.5;
+  });
+}
+
+// Look for sustained tempo changes. Compare short windows with their own
+// delayed copies. Only give the tracker another choice if several beats
+// repeat at a substantially better rate than the global clock.
+function localPeriods(signal, lag) {
+  const stride = Math.round(2 * lag);
+  const average = mean(signal, 50, 50);
+  const x = signal.map((v, i) => v - average[i]);
+  const periods = [];
+  for (let start = 0; start < x.length; start += stride) {
+    const lo = Math.max(0, start - 2 * stride);
+    const hi = Math.min(x.length, start + 3 * stride);
+    const fit = distance => {
+      let dot = 0, size = 0;
+      for (let i = lo + distance; i < hi; i++) {
+        const a = x[i], b = x[i - distance];
+        dot += a * b;
+        size += a * a + b * b;
+      }
+      return 2 * dot / (size + 1);
+    };
+    let best = 0, period = lag, nominal = 0;
+    for (let d = Math.round(lag * 0.74); d <= lag * 1.30; d++) {
+      const value = 0.42 * fit(d) + 0.58 * fit(2 * d);
+      if (Math.abs(d - lag) < lag * 0.045) nominal = Math.max(nominal, value);
+      if (value > best) { best = value; period = d; }
+    }
+    periods.push(best > Math.max(0.43, nominal + 0.18) ? period : 0);
+  }
+  return { stride, periods };
+}
+
 // Dynamic programming over possible beat positions. Penalize deviations
 // from the nominal interval gently at first. A logarithmic cost tolerates
 // a single section edit without drifting for the rest of the song.
-function follow(f, fps, lag) {
-  const clock = f.combo;
+function follow(f, fps, lag, clock = f.combo) {
   const len = clock.length;
   const scores = new Float32Array(len);
   const prev = new Int32Array(len);
-  const tolerance = Math.round(lag * 0.25);
-  const costs = [];
-  for (let k = Math.round(lag) - tolerance; k <= Math.round(lag) + tolerance; k++) {
-    costs.push({ k, drag: 0.41 * Math.log1p(((k - lag) / (lag * 0.038)) ** 2) });
-  }
+  const { stride, periods } = localPeriods(clock, lag);
+  const penalty = (k, target) => 0.41 * Math.log1p(((k - target) / (target * 0.038)) ** 2);
+  const choices = periods.map(target => {
+    const costs = [];
+    for (let k = Math.round(lag * 0.72); k <= Math.round(lag * 1.32); k++) {
+      const drag = penalty(k, lag);
+      costs.push({ k, drag: target ? Math.min(drag, 0.035 + penalty(k, target)) : drag });
+    }
+    return costs;
+  });
   let last = -1;
   for (let i = 0; i < len; i++) {
+    const costs = choices[Math.floor(i / stride)];
     let best = i < lag * 1.03 ? 0 : -Infinity;
     let from = -1;
     for (let j = 0; j < costs.length; j++) {
@@ -153,6 +213,27 @@ function follow(f, fps, lag) {
     last = prev[last];
   }
   return beats.reverse();
+}
+
+// An isolated treble burst can pull a machine-steady pulse forward. Vote
+// on the local clock using the surrounding beats on both sides. Keep
+// deliberate tempo shifts and independently supported bass attacks intact.
+function stabilize(beats, f, fps, lag) {
+  const frames = beats.map(b => b.frame);
+  for (let i = 6; i + 6 < beats.length; i++) {
+    const b = beats[i];
+    const projected = frames.slice(i - 6, i + 7).map((v, j) => v - (j - 6) * lag).sort((a, b) => a - b);
+    const center = projected[6];
+    const narrow = 0.012 * fps;
+    if (projected.filter(p => Math.abs(p - center) <= narrow).length < 9) continue;
+    const distance = Math.abs(b.frame - center);
+    if (distance <= narrow && b.pulse > 0.62) b.locked = true;
+    if (distance < 0.02 * fps || distance > lag * 0.15 || b.high < 0.28 ||
+        Math.max(b.low, b.pulse) > 0.24) continue;
+    const frame = Math.round(center);
+    Object.assign(b, { frame, time: frame / fps, pulse: f.pulse[frame],
+      high: f.high[frame], low: f.low[frame], locked: true });
+  }
 }
 
 // A bright, recurrent noise burst is often a better reference than the
@@ -184,6 +265,7 @@ function beatEvidence(beats, events, body, bodyLevel, f, lag) {
       snare = Math.max(snare, e.snare);
     }
     b.bass = low * 0.55 + kick * 0.45;
+    b.snare = snare;
     b.crack = Math.sqrt(high) * (0.45 * snare + 0.32 * b.pulse + 0.23 * mid);
     b.bright = high;
     b.evidence = Math.max(low, high, offbeat * 0.82);
@@ -199,13 +281,17 @@ function findStart(beats, halfTime) {
     snap[i % 4] += b.crack;
   }
   let phase = 0, best = -Infinity;
+  const lead = beats.findIndex(b => b.bass > 0.53 && b.crack < 0.55);
+  const scores = [];
   for (let i = 0; i < 4; i++) {
     const j = (i + 2) % 4;
     const backbeats = halfTime ? 2 * snap[j] : snap[(i + 1) % 4] + snap[(i + 3) % 4];
     const score = 1.5 * bass[i] + (halfTime ? 0 : 0.92 * bass[j]) - 0.65 * snap[i] + 1.23 * backbeats;
+    scores.push(score);
     if (score > best) { phase = i; best = score; }
   }
-  return phase;
+  const alternate = (phase + 2) % 4;
+  return lead % 4 === alternate && scores[alternate] > best * 0.97 ? alternate : phase;
 }
 
 // Learn where snares recur across adjacent measures. A repeating accent
@@ -286,7 +372,7 @@ function alignBackbeats(beats, assignments, f, fps, lag) {
   const reach = Math.round(Math.min(0.16 * lag, 0.11 * fps));
   for (let i = 0; i < beats.length; i++) {
     const b = beats[i];
-    if (assignments[i] !== -1) continue;
+    if (assignments[i] !== -1 || beats[i].locked) continue;
     let frame = b.frame, best = f.high[frame];
     for (let j = b.frame - reach; j <= b.frame + reach; j++) {
       const value = f.high[j] - 0.43 * Math.abs(b.frame - j) / reach;
@@ -337,21 +423,194 @@ function steady(beats, grid) {
   return aligned >= 0.87 * active;
 }
 
+// A steady recording can still have a spoken intro, extended breakdown
+// or a repeated three-beat accent. Measure these on the fractional clock
+// itself, even if the loudest hi-hat falls on the intervening eighth.
+function steadyGrid(input, f, body, bodyLevel) {
+  const { grid, duration, events, fps } = input;
+  const interval = 60 / grid.bpm;
+  const meter = grid.beatsPerBar || 4;
+  let start = grid.anchor % (meter * interval);
+  if (start > 0.6 * interval) start -= meter * interval;
+  const beats = [];
+  for (let i = 0; start + interval * i < duration; i++) {
+    const time = start + i * interval, frame = Math.round(time * fps);
+    beats.push({ time, frame, pulse: f.pulse[frame] || 0 });
+  }
+  beatEvidence(beats, events, body, bodyLevel, f, interval * fps);
+  const assignments = meter === 3 ? tripleRoles(beats, 0, grid.backbeat) : roles(beats, 0, grid.halfTime);
+  for (const b of beats) {
+    b.evidence = Math.max(b.evidence, b.bass, b.snare * 0.8);
+  }
+  const spans = regions(beats, interval);
+  if (spans.length) {
+    if (spans[0][0] < 1.65 * interval) spans[0][0] = -0.05;
+    if (duration - spans.at(-1)[1] < 1.65 * interval) spans.at(-1)[1] = duration;
+  }
+  const backbeats = beats.filter((b, i) => assignments[i] < 0 && b.evidence > 0.2);
+  const recurring = backbeats.filter(b => b.snare > 0.47 ||
+    (b.bright > 0.54 && b.crack > 0.25 && b.snare > 0.28));
+  const consistent = recurring.length >= Math.max(4, backbeats.length * 0.65);
+  // Maintain the regular slot detector for weak hits. A corroborated noise
+  // burst in an established snare pattern can veto an accidental flam.
+  const accents = beats.map((b, i) => ({
+    role: assignments[i], bass: 0, bright: 0,
+    crack: consistent && assignments[i] < 0 && (b.snare >= 0.48 ||
+      (b.bright > 0.44 && b.snare >= 0.15)) ? 0.6 : 0
+  }));
+  return { ...grid, spans, accents };
+}
+
+function tripleRoles(beats, phase, backbeat) {
+  return beats.map((_, i) => {
+    const beat = (i + 3 - phase) % 3;
+    return beat === 0 ? 1 : beat === backbeat ? -1 : 0;
+  });
+}
+
+// A loud repeating hat can suggest a fast quarter note while the actual
+// snare only sounds once per bar. Require a clear contrast in both bands.
+function halfTimeAccent(beats, phase) {
+  const strength = [0, 0, 0, 0], brightness = [0, 0, 0, 0];
+  for (let i = 0; i < beats.length; i++) {
+    const j = (i + 4 - phase) % 4;
+    strength[j] += beats[i].crack;
+    brightness[j] += beats[i].bright;
+  }
+  const bars = beats.length / 4;
+  return bars >= 4 && brightness[2] > 0.53 * bars &&
+    brightness[2] > 1.58 * Math.max(brightness[1], brightness[3]) &&
+    strength[2] > Math.max(bars * 0.16, 1.42 * Math.max(strength[0], strength[1], strength[3]));
+}
+
+// When kick and snare recurrence is inconclusive, follow pitched attacks.
+// Detect the finer pulse first so an unevenly played eighth stays in time.
+function tonalGrid({ grid, tonalFlux, duration, bands, fps }) {
+  if (!tonalFlux) return grid;
+  const z = tonalFlux();
+  const baseline = mean(z, 15, 15);
+  const flux = z.map((v, i) => Math.max(0, v - 0.96 * baseline[i]));
+  const ref = flux.slice().sort()[Math.floor(flux.length * 0.985)];
+  if (!ref) return grid;
+  const local = mean(flux, 160, 160);
+  const peaks = [];
+  for (let i = 1; i + 1 < flux.length; i++) {
+    const v = flux[i];
+    if (v < ref * 0.05 || flux[i - 1] > v || flux[i + 1] >= v) continue;
+    const strength = clamp(v / Math.max(ref * 0.22, local[i] * 5.2));
+    if (strength < 0.16) continue;
+    let peak = true;
+    for (let j = i - 7; j <= i + 7; j++) {
+      if (flux[j] > v) { peak = false; break; }
+    }
+    if (peak) peaks.push({ frame: 2 * i - 0.65, strength });
+  }
+  const signal = smoothEvents(bands[0].length, peaks, 4);
+  const corr = correlations(signal, fps);
+  let lag, best = 0;
+  for (let d = Math.ceil(0.3 * fps); d < fps; d += 0.125) {
+    const value = 0.50 * corr[Math.round(d)] + 0.30 * corr[Math.round(2 * d)] +
+      0.12 * corr[Math.round(3 * d)] + 0.08 * corr[Math.round(4 * d)];
+    if (value > best) { lag = d; best = value; }
+  }
+  if (best < 0.16) return grid;
+  const pulses = follow({ combo: signal, low: signal, high: signal, pulse: signal }, fps, lag);
+  if (pulses.length < 8 || pulses.filter(p => p.pulse >= 0.31).length < pulses.length * 0.45) return grid;
+  for (const p of pulses) p.evidence = p.pulse;
+  const spans = regions(pulses, lag / fps);
+  if (!spans.length) return grid;
+
+  // A played arpeggio can speed up and slow down enough to wash out its
+  // two-note correlation. Count supported pairs on the moving clock too.
+  const pairs = pulses.filter((p, i) => p.pulse >= 0.31 && pulses[i - 1]?.pulse >= 0.31);
+  const paired = pairs.length >= pulses.length * 0.72 ||
+    corr[Math.round(2 * lag)] > 0.6 * corr[Math.round(lag)];
+  const stride = lag < fps * 0.46 && paired ? 2 : 1;
+  const { meter, phase } = tonalMeter(pulses, bands[1], stride);
+  const interval = lag * stride / fps;
+  const sample = i => pulses[i]?.time ?? (i < 0 ? pulses[0].time + i * lag / fps :
+    pulses.at(-1).time + (i - pulses.length + 1) * lag / fps);
+  const points = [], upbeats = [];
+  const first = sample(phase) > 0.6 * interval ? phase - stride * meter : phase;
+  for (let i = first; ; i += stride) {
+    const time = sample(i);
+    points.push(time);
+    if (time >= duration - 0.04 && (points.length - 1) % meter === 0) break;
+    if (stride === 2) upbeats.push(sample(i + 1));
+  }
+  const anchor = points.find((t, i) => i % meter === 0 && t >= spans[0][0]) ?? sample(phase);
+  return { bpm: Math.round(60000 / interval) / 1000, anchor, halfTime: false, triplets: false,
+    beatsPerBar: meter, confidence: clamp(best * 1.55), tonal: true, spans,
+    points: Float64Array.from(points), upbeats: stride === 2 ? Float64Array.from(upbeats) : undefined };
+}
+
+// Compare low-register changes at three- and four-beat intervals. A
+// consistent three-beat cycle should not rotate against a four-beat bar.
+function tonalMeter(pulses, body, stride) {
+  const power = Float32Array.from(pulses, ({ frame }) => {
+    let peak = 0;
+    for (let j = frame; j < Math.min(frame + 12, body.length); j++) peak = Math.max(peak, body[j]);
+    return Math.log(1e-5 + peak);
+  });
+  const avg = mean(power, 10, 10);
+  // Exclude zero padding from the moving mean near either end. Bound
+  // extreme log-level jumps (fades to digital silence) before correlation.
+  const changes = power.map((p, i) => {
+    const count = 1 + Math.min(10, i) + Math.min(10, power.length - i - 1);
+    return Math.tanh(p - avg[i] * 21 / count);
+  });
+  const similarity = n => {
+    const d = stride * n;
+    let dot = 0, size = 0;
+    for (let i = d; i < changes.length; i++) {
+      const x = changes[i], y = changes[i - d];
+      dot += x * y;
+      size += x * x + y * y;
+    }
+    return 2 * dot / (size + 1e-6);
+  };
+  const meter = pulses.length >= 12 * stride && similarity(3) > Math.max(0.21, similarity(4) + 0.14) ? 3 : 4;
+  const weights = new Float64Array(meter * stride);
+  for (let i = 0; i < pulses.length; i++) {
+    weights[i % weights.length] += pulses[i].pulse * (1 + 0.55 * changes[i]);
+  }
+  return { meter, phase: weights.indexOf(Math.max(...weights)) };
+}
+
 export function tracePulse(input) {
   const { grid, events, bands, fps, duration } = input;
   const f = features(input);
   const r = recurrence(f, fps, grid);
-  if (r.best < 0.11) return grid;
-  const beats = follow(f, fps, r.lag);
+  const weakPulse = r.best < 0.11;
+  // Repeated pitched notes can produce a confident but misleading fixed
+  // tempo even without any drum transients. Verify against the spectrum.
+  const fewAttacks = r.best < 0.32 && f.air.filter(m => m.strength > 0.18).length < duration * 0.2;
+  if (fewAttacks || (weakPulse && grid.confidence < 0.55)) {
+    const tonal = tonalGrid(input);
+    if (tonal.tonal) return tonal;
+  }
+  if (weakPulse || events.length < 12) return grid;
+  const beats = follow(f, fps, r.lag, trackingClock(f, bands[0], r.lag));
   if (beats.length < 8) return grid;
   const triplets = subdivisions(beats, f.air);
-  if (!triplets && !r.override && grid.confidence >= 0.5 && steady(beats, grid)) return grid;
   const body = bands[1];
   const bodyLevel = body.slice().sort()[Math.floor(body.length * 0.99)] || 1;
+  if (!triplets && !r.override && grid.confidence >= 0.5 && steady(beats, grid)) {
+    return steadyGrid(input, f, body, bodyLevel);
+  }
+  stabilize(beats, f, fps, r.lag);
   beatEvidence(beats, events, body, bodyLevel, f, r.lag);
-  const halfTime = grid.halfTime && !r.override;
-  const phase = findStart(beats, halfTime);
-  const assignments = roles(beats, phase, halfTime);
+  const kicks = [0, 0, 0], snares = [0, 0, 0];
+  for (const [i, b] of beats.entries()) {
+    kicks[i % 3] += b.bass;
+    snares[i % 3] += b.crack;
+  }
+  const triple = tripleCycle(kicks, snares, beats.length / 3);
+  const meter = triple ? 3 : 4;
+  let halfTime = !triple && grid.halfTime && !r.override;
+  const phase = triple?.phase ?? findStart(beats, halfTime);
+  if (!triple) halfTime ||= halfTimeAccent(beats, phase);
+  const assignments = triple ? tripleRoles(beats, phase, triple.backbeat) : roles(beats, phase, halfTime);
   alignBackbeats(beats, assignments, f, fps, r.lag);
 
   // Several "snares" on practically every beat usually indicate distorted
@@ -373,22 +632,22 @@ export function tracePulse(input) {
   // so every beat has two endpoints for interpolating its subdivisions.
   const points = [];
   let first = phase;
-  if (beats[first].time > 0.6 * lag) first -= 4;
+  if (beats[first].time > 0.6 * lag) first -= meter;
   const point = i => beats[i]?.time ?? (i < 0 ? beats[0].time + i * lag :
     beats.at(-1).time + (i - beats.length + 1) * lag);
   const accents = [];
   for (let i = first; ; i++) {
     const t = point(i);
     points.push(t);
-    if (t >= duration - 0.04 && (i - first) % 4 === 0) break;
+    if (t >= duration - 0.04 && (i - first) % meter === 0) break;
     const b = beats[i];
     accents.push({ role: assignments[i] || 0, bass: b?.bass || 0, bright: b?.bright || 0,
       crack: b?.crack || 0 });
   }
-  const anchor = points.find((t, i) => i % 4 === 0 && t >= (spans[0]?.[0] ?? -0.05)) ?? beats[phase].time;
+  const anchor = points.find((t, i) => i % meter === 0 && t >= (spans[0]?.[0] ?? -0.05)) ?? beats[phase].time;
   const confidence = clamp(Math.max(grid.confidence, r.best * 1.7));
   return {
-    bpm: Math.round(60 / lag * 1000) / 1000, anchor, halfTime, confidence,
+    bpm: Math.round(60 / lag * 1000) / 1000, anchor, halfTime, confidence, beatsPerBar: meter,
     points: Float64Array.from(points), accents, triplets, spans, protectedTimes
   };
 }

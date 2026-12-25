@@ -82,15 +82,28 @@ function findTempo(events, duration) {
     if (coherence(events, integer, bins) >= best * 0.965) tempo = integer;
     const fit = best / Math.max(norm, 1e-6);
     const prior = Math.exp(-1.65 * Math.log(tempo / 111) ** 2);
-    const fastPenalty = 1 - 0.11 * clamp((tempo - 165) / 35);
-    const { backbeat, halfTime, subdivisions } = bestPhase(events, tempo);
+    const { backbeat, halfTime, subdivisions, pulseFit, ternary, triple } = bestPhase(events, tempo);
     // A consistent snare on three with intervening eighths is evidence for a
     // half-time groove. Without the intervening notes, prefer the slower pulse.
-    const feel = 0.14 * backbeat + (halfTime ? 0.12 * subdivisions : 0);
-    const score = (0.62 * weight + 0.38 * fit) * (0.62 + 0.38 * prior + feel) * fastPenalty;
+    const feel = triple ? 0.18 : 0.16 * backbeat + (halfTime ? 0.16 * subdivisions : 0);
+    const score = (0.62 * weight + 0.38 * fit) *
+      (0.73 + 0.27 * prior + feel + 0.33 * ternary) * (0.73 + 0.27 * pulseFit);
     if (score > winner.score) winner = { bpm: Math.round(tempo * 1000) / 1000, score, fit };
   }
   return winner;
+}
+
+// Only change the bar length if kick and snare independently repeat every
+// three beats at different positions. Three subdivisions alone mean swing.
+export function tripleCycle(kicks, snares, bars) {
+  if (bars < 5) return null;
+  const dominant = values => {
+    const [high, next] = [...values].sort((a, b) => b - a);
+    return high > Math.max(0.53 * bars, 1.8 * next) ? values.indexOf(high) : -1;
+  };
+  const phase = dominant(kicks), backbeat = dominant(snares);
+  if (phase < 0 || backbeat < 0 || phase === backbeat) return null;
+  return { phase, backbeat: mod(backbeat - phase, 3) };
 }
 
 // Align the most plausible beat one. Bass attacks favor the one and three,
@@ -130,27 +143,46 @@ function bestPhase(events, bpm) {
   // one near the first audible accent instead of letting frame jitter decide.
   const alternate = (phase + 2 * BINS) % size;
   const first = events[0].time;
-  const distance = slot => Math.abs(mod(slot * beat / BINS - first + 2 * beat, 4 * beat) - 2 * beat);
+  const initialKick = events.find(e => e.kick > 0.56 && e.bassNote < 0.65);
+  const reference = initialKick && initialKick.time - first < beat * 8 ? initialKick.time : first;
+  const distance = slot => Math.abs(mod(slot * beat / BINS - reference + 2 * beat, 4 * beat) - 2 * beat);
   if (scores[alternate] > best * 0.97 && distance(alternate) < distance(phase)) phase = alternate;
   let anchor = (phase >= size - BINS * 0.12 ? phase - size : phase) * beat / BINS;
   const byBeat = [0, 0, 0, 0];
+  const kicks = [0, 0, 0], snares = [0, 0, 0];
   let aligned = 0, total = 0, offbeats = 0;
+  let drums = 0, onPulse = 0, thirds = 0;
   for (const e of events) {
     const position = (e.time - anchor) / beat;
     const near = Math.round(position);
     const delta = Math.abs(position - near) * beat;
-    if (delta < 0.065) byBeat[mod(near, 4)] += e.snare;
+    // A syncopated hat or triplet roll may dominate the full-band onset
+    // curve. Look for the rate that puts real drum accents on the pulse.
+    const kick = e.kick * (1 - 0.7 * (e.bassNote || 0));
+    const drum = Math.max(kick, e.snare) ** 2;
+    drums += drum;
+    if (delta < Math.min(0.053, 0.15 * beat)) {
+      onPulse += drum;
+      kicks[mod(near, 3)] += kick ** 2;
+      snares[mod(near, 3)] += e.snare ** 2;
+    }
+    if (Math.abs(delta / beat - 1 / 3) < 0.048) thirds += e.strength;
+    if (delta < 0.065) byBeat[mod(near, 4)] += e.snare ** 2;
     if (beat * 0.5 - delta < 0.044) offbeats += e.strength;
     if (Math.min(delta, beat * 0.5 - delta) < 0.044) aligned += e.strength;
     total += e.strength;
   }
   if (Math.abs(anchor) < 0.009) anchor = 0;
   const measures = (events.at(-1).time - first) / (4 * beat);
+  const triple = tripleCycle(kicks, snares, measures * 4 / 3);
   const halfTime = byBeat[2] > Math.max(1.3, measures * 0.31, 1.6 * (byBeat[1] + byBeat[3]), 1.45 * byBeat[0]);
   const subdivisions = clamp(offbeats / Math.max(total * 0.25, 1e-5));
   const even = byBeat[0] + byBeat[2], odd = byBeat[1] + byBeat[3];
   const backbeat = clamp((odd - even) / Math.max(2, odd + even));
-  return { anchor, halfTime, subdivisions, backbeat, aligned: aligned / Math.max(total, 1e-5) };
+  const pulseFit = (onPulse + 1) / (drums + 1);
+  const ternary = clamp((thirds - offbeats) / (0.37 * total + 1e-5)) * backbeat;
+  return { anchor, halfTime, subdivisions, backbeat, pulseFit, ternary, triple,
+    aligned: aligned / Math.max(total, 1e-5) };
 }
 
 export function estimateGrid(events, duration, progress = () => {}) {
@@ -159,7 +191,12 @@ export function estimateGrid(events, duration, progress = () => {}) {
   }
   const { bpm, score } = findTempo(events, duration);
   progress(0.93);
-  const { anchor, aligned, halfTime } = bestPhase(events, bpm);
+  const { anchor, aligned, halfTime, triple } = bestPhase(events, bpm);
   const confidence = clamp((score * 0.66 + aligned * 0.34 - 0.2) / 0.48) * clamp(events.length / 12);
+  if (triple) {
+    const beat = 60 / bpm;
+    return { bpm, anchor: mod(anchor + triple.phase * beat, 3 * beat),
+      halfTime: false, beatsPerBar: 3, backbeat: triple.backbeat, confidence };
+  }
   return { bpm, anchor, halfTime, confidence };
 }

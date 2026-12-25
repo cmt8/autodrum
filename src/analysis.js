@@ -1,6 +1,6 @@
 import { estimateGrid } from './tempo.js';
 import { tracePulse } from './pulse.js';
-import { flatnessMeter } from './texture.js';
+import { flatnessMeter, spectralFlux } from './texture.js';
 
 const clamp = x => Math.max(0, Math.min(1, x));
 const EPS = 1e-8;
@@ -81,17 +81,37 @@ function maxBetween(a, start, end) {
   return peak;
 }
 
+// A loud chorus shouldn't make a full-strength verse snare look like a
+// ghost note. Change the classification reference only in quieter passages.
+// Use overlapping windows and a floor so background noise stays quiet.
+function localLevels(rms, fps, global) {
+  const stride = Math.round(fps / 4);
+  const levels = [];
+  for (let i = 0; i < rms.length + stride; i += stride) {
+    const window = rms.slice(Math.max(0, i - 3 * stride), i + 3 * stride).sort();
+    const local = Math.max(window[Math.floor(window.length * 0.84)],
+      0.39 * window[Math.floor(window.length * 0.985)]);
+    levels.push(Math.min(global, Math.max(global * 0.12, local * 1.45)));
+  }
+  return i => {
+    const k = Math.floor(i / stride), f = i / stride - k;
+    return (1 - f) * levels[k] + f * levels[k + 1];
+  };
+}
+
 // Compare each transient with its own lead-in. A sustained bass note under
 // a cymbal, for example, should not turn that cymbal into a detected kick.
-function transients(flux, bands, rms, level, fps, flatness, hop) {
+function transients(flux, bands, rms, globalLevel, fps, flatness, hop) {
   const events = [];
+  const reference = localLevels(rms, fps, globalLevel);
   const threshold = Math.max(0.16, percentile(flux, 0.995) * 0.056);
   const strengths = new Float32Array(5);
   let prevPeak = -15;
   for (let i = 0; i < flux.length; i++) {
     if (flux[i] < threshold || flux[i] < maxBetween(flux, i - 5, i + 6)) continue;
     const loud = maxBetween(rms, i - 1, i + 9);
-    if (loud < level * 0.024) continue;
+    if (loud < globalLevel * 0.024) continue;
+    const level = reference(i);
     for (let band = 0; band < 5; band++) {
       const data = bands[band];
       // Measure one common 55 ms attack. A slightly earlier cymbal in the
@@ -193,11 +213,12 @@ export function analyze(x, sampleRate, progress = () => {}) {
   let grid = estimateGrid(events, duration, p => progress(0.72 + 0.45 * (p - 0.72)));
   // Keep the precise, fractional global clock for a clean, stable recording.
   // For ambiguous material, let independent bass and treble rhythms vote.
-  if (duration >= 7 && events.length >= 12) {
+  if (duration >= 7) {
     const sub = envelope(x, sampleRate, hop, 60, 1.25);
     const shimmer = envelope(x, sampleRate, hop, Math.min(12800, sampleRate * 0.42), 2.38);
     progress(0.91);
-    grid = tracePulse({ grid, sub, shimmer, events, bands, fps, level, duration });
+    grid = tracePulse({ grid, sub, shimmer, events, bands, fps, level, duration,
+      tonalFlux: () => spectralFlux(x, sampleRate, hop, level) });
   }
   progress(1);
   return { peaks, events, energy, level, grid, sampleRate, duration, length: x.length };

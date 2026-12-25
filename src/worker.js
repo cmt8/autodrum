@@ -1,5 +1,6 @@
 import { analyze } from './analysis.js';
 import { applyEnvelope, encodeWav, headroom, prepareMix, renderDrums } from './render.js';
+import { playbackHits, speedUp } from './resample.js';
 
 let channels, rate, kit, current;
 
@@ -30,17 +31,23 @@ self.onmessage = ({ data }) => {
         break;
       }
       case 'render': {
-        const drums = renderDrums(channels[0].length, kit, data.hits, data.muted);
-        const { peaks, envelope } = prepareMix(channels, drums, rate);
-        current = { peaks, envelope, hits: data.hits, muted: data.muted };
-        reply({ drums, peaks }, [drums.buffer]);
+        const { speed, sourceSpeed, muted } = data;
+        const song = current?.speed === speed ? current.song : speedUp(channels, speed);
+        const hits = playbackHits(data.hits, speed);
+        const drums = renderDrums(song[0].length, kit, hits, muted);
+        const { peaks, envelope } = prepareMix(song, drums, rate);
+        current = { peaks, envelope, hits, muted, speed, song };
+        // Compare against the player, not the last worker job. A newer
+        // edit can supersede a render before the player ever receives it.
+        const audio = speed === sourceSpeed ? [] : song.map(x => x.slice());
+        reply({ drums, peaks, speed, audio }, [drums.buffer, ...audio.map(x => x.buffer)]);
         break;
       }
       case 'export': {
-        const drums = renderDrums(channels[0].length, kit, current.hits, current.muted);
+        const drums = renderDrums(current.song[0].length, kit, current.hits, current.muted);
         applyEnvelope(drums, current.envelope);
         const gain = headroom(current.peaks, data.volume);
-        const wav = encodeWav(channels, drums, rate, data.volume, gain, data.drumsOnly);
+        const wav = encodeWav(current.song, drums, rate, data.volume, gain, data.drumsOnly);
         reply(wav, [wav]);
         break;
       }

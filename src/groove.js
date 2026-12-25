@@ -1,36 +1,55 @@
+import { hyperpopBar, crossRhythm } from './styles.js';
+
 export const DRUMS = ['snare', 'kick', 'hat'];
-export const DEFAULT_MIX = Object.freeze({ volume: 0.75, intensity: 0.6 });
+export const LANES = [...DRUMS, 'perc'];
+export const DEFAULT_MIX = Object.freeze({
+  volume: 0.75, intensity: 0.6, style: 'adaptive', speed: 1.2, poly: 0, polyLevel: 0.65
+});
+export const playbackSpeed = mix => mix.style === 'hyperpop' ? mix.speed || 1.2 : 1;
 
 const limit = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
 const mod = (n, by) => ((n % by) + by) % by;
 const regularRoles = [1, -1, 1, -1];
 const halfTimeRoles = [1, 0, -1, 0];
+const tripleRoles = [1, -1, 0];
 
 // A nudge moves the completed part, including its timing variations. A
 // manually specified BPM or beat one instead defines a new fixed clock.
 export function adjustTiming(detected, settings, nudge) {
-  if (!detected.points || settings.bpm !== detected.bpm || nudge == null) return settings;
-  if (!nudge && settings.halfTime === detected.halfTime && settings.triplets === detected.triplets) {
+  if (settings.bpm !== detected.bpm || nudge == null) return settings;
+  const meter = settings.beatsPerBar || 4;
+  const sameMeter = (detected.beatsPerBar || 4) === meter;
+  if (!nudge && sameMeter && settings.halfTime === detected.halfTime && !!settings.triplets === !!detected.triplets) {
     return detected;
   }
-  const roles = settings.halfTime ? halfTimeRoles : regularRoles;
-  const accents = settings.halfTime === detected.halfTime ? detected.accents :
-    detected.accents.map((a, i) => ({ ...a, role: roles[i % 4] }));
-  return { ...detected, ...settings, anchor: detected.anchor + nudge, nudge, accents };
+  const roles = meter === 3 ? tripleRoles : settings.halfTime ? halfTimeRoles : regularRoles;
+  const accents = sameMeter && settings.halfTime === detected.halfTime ? detected.accents :
+    detected.accents?.map((a, i) => ({ ...a, role: roles[i % meter] }));
+  let points = detected.points;
+  if (points && !sameMeter) {
+    const times = [...points];
+    while ((times.length - 1) % meter) times.push(times.at(-1) + 60 / detected.bpm);
+    points = Float64Array.from(times);
+  }
+  return { ...detected, ...settings, points, anchor: detected.anchor + nudge, nudge, accents };
 }
 
 export function layout(duration, grid) {
   const beat = 60 / grid.bpm;
-  const bar = 4 * beat;
+  const beats = grid.beatsPerBar || 4;
+  const bar = beats * beat;
   if (grid.points) {
     const points = grid.nudge ? grid.points.map(t => t + grid.nudge) : grid.points;
-    return { start: points[0], beat, bar, points, count: (points.length - 1) / 4,
+    const upbeats = grid.nudge ? grid.upbeats?.map(t => t + grid.nudge) : grid.upbeats;
+    let count = (points.length - 1) / beats;
+    while (count > 1 && points[(count - 1) * beats] >= duration - 0.04) count--;
+    return { start: points[0], beat, bar, beats, points, upbeats, count,
       division: grid.triplets ? 3 : 4 };
   }
   let start = mod(grid.anchor, bar);
   if (start > beat * 0.6) start -= bar;
   if (Math.abs(start) < 1e-6) start = 0;
-  return { start, beat, bar, division: grid.triplets ? 3 : 4, count: Math.max(1, Math.ceil((duration - start - 0.04) / bar)) };
+  return { start, beat, bar, beats, division: grid.triplets ? 3 : 4, count: Math.max(1, Math.ceil((duration - start - 0.04) / bar)) };
 }
 
 export function beatAt(map, index) {
@@ -42,7 +61,7 @@ export function barAt(time, map) {
     let first = 0, end = map.count;
     while (first + 1 < end) {
       const mid = (first + end) >>> 1;
-      if (map.points[mid * 4] > time) end = mid;
+      if (map.points[mid * map.beats] > time) end = mid;
       else first = mid;
     }
     return first;
@@ -50,18 +69,29 @@ export function barAt(time, map) {
   return limit(Math.floor((time - map.start) / map.bar), 0, map.count - 1);
 }
 
-export function stepAt(time, map, bar) {
-  let i = bar * 4;
+export function stepAt(time, map, bar, cross = false) {
+  let i = bar * map.beats;
   if (time < beatAt(map, i)) return -1;
-  while (i < bar * 4 + 3 && time >= beatAt(map, i + 1)) i++;
+  while (i < (bar + 1) * map.beats - 1 && time >= beatAt(map, i + 1)) i++;
   const t = beatAt(map, i);
-  const phase = (time - t) / (beatAt(map, i + 1) - t);
-  return Math.min(map.division * 4 - 1, (i % 4) * map.division + Math.floor(phase * map.division));
+  const end = beatAt(map, i + 1);
+  let phase = (time - t) / (end - t);
+  const mid = map.upbeats?.[i];
+  if (!cross && mid > t && mid < end) {
+    phase = time < mid ? 0.5 * (time - t) / (mid - t) : 0.5 + 0.5 * (time - mid) / (end - mid);
+  }
+  const count = cross ? map.poly : map.division * map.beats;
+  return Math.min(count - 1, Math.floor(((i % map.beats) + phase) * count / map.beats + 1e-9));
 }
 
 function trackedSlot(map, bar, step) {
-  const beat = bar * 4 + Math.floor(step / map.division);
+  const beat = bar * map.beats + Math.floor(step / map.division);
   const phase = (step % map.division) / map.division;
+  if (map.upbeats?.[beat] != null) {
+    const mid = map.upbeats[beat];
+    return phase < 0.5 ? map.points[beat] + 2 * phase * (mid - map.points[beat]) :
+      mid + 2 * (phase - 0.5) * (map.points[beat + 1] - mid);
+  }
   return map.points[beat] * (1 - phase) + map.points[beat + 1] * phase;
 }
 
@@ -147,7 +177,7 @@ function songContext(track, map) {
     energyIn(energy, last + map.beat, duration) < 0.23 ? last + map.beat * 0.25 : duration;
   const lead = first > map.bar && energyIn(energy, 0, first - map.beat) < 0.12 ? first - 0.05 : 0;
   const levels = Array.from({ length: map.count }, (_, i) => {
-    return energyIn(energy, beatAt(map, 4 * i), beatAt(map, 4 * (i + 1)));
+    return energyIn(energy, beatAt(map, map.beats * i), beatAt(map, map.beats * (i + 1)));
   });
   const normal = Math.max(0.18, quantile(levels.filter(l => l > 0.025), 0.72, 1));
   return { lead, tail, levels, normal };
@@ -167,14 +197,17 @@ function reference(track, context, bar, local, intensity) {
 
 function arrangeBar(track, grid, map, section, bar, intensity, hits, last) {
   const { events, energy, sampleRate, duration } = track;
-  const start = beatAt(map, 4 * bar);
+  const { beats, hyper, speed } = map;
+  const start = beatAt(map, beats * bar);
   const local = windowOf(events, start - map.bar, start + 2 * map.bar);
-  const { ref, activity } = reference(track, section, bar, local, intensity);
+  const { ref: base, activity } = reference(track, section, bar, local, intensity);
+  const ref = base * (grid.tonal && !hyper ? 0.76 : 1);
   if (activity < 0.055) return;
   const division = map.division;
   const at = map.points ? step => trackedSlot(map, bar, step) :
-    grid.triplets ? step => start + step * map.beat / 3 : pulse(local, start, map.beat, grid === track.grid);
-  const slots = Array.from({ length: 4 * division }, (_, step) => readSlot(local, at(step), map.beat));
+    grid.triplets ? step => start + step * map.beat / 3 :
+      pulse(local, start, map.beat, grid === track.grid || grid.nudge != null);
+  const slots = Array.from({ length: beats * division }, (_, step) => readSlot(local, at(step), map.beat));
   if (grid.protectedTimes?.length) {
     const times = grid.protectedTimes;
     let lo = 0, hi = times.length;
@@ -191,10 +224,10 @@ function arrangeBar(track, grid, map, section, bar, intensity, hits, last) {
     }
   }
   const backbeats = [], kicks = [];
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < beats; i++) {
     const step = i * division;
-    const accent = grid.accents?.[bar * 4 + i];
-    const role = accent?.role ?? (grid.halfTime ? halfTimeRoles : regularRoles)[i];
+    const accent = grid.accents?.[bar * beats + i];
+    const role = accent?.role ?? (beats === 3 ? tripleRoles : grid.halfTime ? halfTimeRoles : regularRoles)[i];
     if (role < 0) backbeats.push(step);
     if (role > 0) kicks.push(step);
     if (accent) {
@@ -209,9 +242,19 @@ function arrangeBar(track, grid, map, section, bar, intensity, hits, last) {
     }
   }
   const used = new Set();
-  const density = intensity * limit(0.57 + 0.59 * activity);
+  const density = intensity * limit(0.57 + 0.59 * activity) * (grid.tonal && !hyper ? 0.82 : 1);
   const busy = slots.filter(s => s.hat > 0.55 || s.kick > 0.55 || s.snare > 0.55).length;
   const planned = [];
+  const audible = (time, instrument) => {
+    if (time >= Math.min(duration - 0.024, section.tail) || time < section.lead) return false;
+    if (grid.spans?.length && !grid.spans.some(([lo, hi]) => time >= lo && time < hi)) return false;
+    const nearby = energyIn(energy, time - 0.45 * map.beat, time + 0.48 * map.beat);
+    if (nearby >= 0.02) return true;
+    // A rest within the pulse is fair game, silence in an intro isn't.
+    return instrument !== 'hat' && instrument !== 'perc' &&
+      energyIn(energy, time - 1.2 * map.beat, time) >= 0.08 &&
+      energyIn(energy, time, time + 1.2 * map.beat) >= 0.08;
+  };
   const place = (instrument, step, weight, role) => {
     const slot = slots[step];
     const existing = slot[instrument];
@@ -223,15 +266,8 @@ function arrangeBar(track, grid, map, section, bar, intensity, hits, last) {
       instrument === 'kick' && existing > 0.42 && !(slot.bright > 0.45) ? 0.024 : 0.012;
     const close = !map.points || Math.abs(offset - slot.at) <= tolerance;
     const time = Math.max(0, support && close ? offset : slot.at);
-    if (grid.spans?.length && !grid.spans.some(([lo, hi]) => time >= lo && time < hi)) return;
-    if (slot.at < -0.035 || time >= Math.min(duration - 0.024, section.tail) || time < section.lead) return;
+    if (slot.at < -0.035 || !audible(time, instrument)) return;
     if (instrument === 'snare' && slot.clearance < 0.58) return;
-    const nearby = energyIn(energy, time - 0.45 * map.beat, time + 0.48 * map.beat);
-    if (nearby < 0.02) {
-      // Allow a rest within a pulse, but never start drumming in an empty intro.
-      if (instrument === 'hat' || energyIn(energy, time - 1.2 * map.beat, time) < 0.08 ||
-        energyIn(energy, time, time + 1.2 * map.beat) < 0.08) return;
-    }
     const frame = Math.round(time * sampleRate);
     const gain = ref * weight;
     planned.push({ frame, instrument, bar, step, gain, support, role });
@@ -271,7 +307,7 @@ function arrangeBar(track, grid, map, section, bar, intensity, hits, last) {
     for (const [index, step] of options.entries()) {
       const s = slots[step];
       const clearance = map.points && instrument !== 'snare' ? 0.51 : 0.76;
-      if (used.has(step) || s[instrument] > 0.43 || s.clearance < clearance) continue;
+      if (!s || used.has(step) || s[instrument] > 0.43 || s.clearance < clearance) continue;
       if (instrument === 'snare' && s.kick > 0.7) continue;
       const score = -0.13 * index - 0.6 * s[instrument] - 0.34 * s.kick -
         0.25 * s.snare - 0.13 * s.hat - 0.15 * s.attack;
@@ -295,8 +331,8 @@ function arrangeBar(track, grid, map, section, bar, intensity, hits, last) {
     }
   }
 
-  if (density >= 0.46) {
-    const step = pick(bar % 2 ? [up(3), up(1), up(2), up(0)] : [up(1), up(3), up(0), up(2)], 'kick');
+  if (!hyper && density >= 0.46 && (!grid.tonal || density >= 0.62)) {
+    const step = pick(bar % 2 ? [up(beats - 1), up(1), up(2), up(0)] : [up(1), up(beats - 1), up(0), up(2)], 'kick');
     if (step !== -1) place('kick', step, 0.71, 'pickup');
     if (density > 0.83) {
       const extra = pick([late(2), late(0), 2 * division + 1, late(3)], 'kick');
@@ -304,9 +340,9 @@ function arrangeBar(track, grid, map, section, bar, intensity, hits, last) {
     }
   }
 
-  if (density > 0.18) {
+  if (!hyper && density > 0.18) {
     let hats = 0;
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 2 * beats; i++) {
       const upbeat = i % 2 === 1;
       const step = Math.floor(i / 2) * division + (upbeat ? 2 : 0);
       const s = slots[step];
@@ -323,25 +359,46 @@ function arrangeBar(track, grid, map, section, bar, intensity, hits, last) {
       }
     }
   }
+  const end = beatAt(map, beats * (bar + 1));
+  const add = (instrument, step, time, weight, role, voice) => {
+    if (!audible(time, instrument)) return;
+    const frame = Math.round(time * sampleRate);
+    planned.push({ frame, instrument, bar, step, gain: ref * weight, role, voice, support: false });
+  };
+  if (hyper) hyperpopBar({ map, bar, density, activity, slots, end, add, planned,
+    protectedTimes: grid.protectedTimes, local, sampleRate });
+  if (map.poly) crossRhythm({ map, bar, density, add, beat: i => beatAt(map, beats * bar + i) });
   // Check spacing in time order (priority order above is intentionally different).
   for (const h of planned.sort((a, b) => a.frame - b.frame)) {
-    if (h.frame - last[h.instrument] < sampleRate * (h.instrument === 'hat' ? 0.052 : 0.086)) continue;
+    const spacing = hyper ? (h.instrument === 'kick' ? 0.062 : 0.023) : h.instrument === 'hat' ? 0.052 : 0.086;
+    if (h.frame - last[h.instrument] < sampleRate * spacing * speed) continue;
     last[h.instrument] = h.frame;
     hits.push(h);
   }
 }
 
-export function arrange(track, grid, intensity) {
-  const map = layout(track.duration, grid.nudge ? { ...grid, nudge: 0 } : grid);
+export function arrange(track, grid, intensity, options = DEFAULT_MIX) {
+  // Score collisions and silence at the detected positions. Shift the
+  // finished notes once, without snapping them back onto the recording.
+  const base = grid.nudge ? { ...grid, anchor: grid.anchor - grid.nudge, nudge: 0 } : grid;
+  const map = layout(track.duration, base);
+  map.hyper = options.style === 'hyperpop';
+  map.speed = playbackSpeed(options);
+  map.poly = options.poly ? (options.poly === 5 ? 5 : map.beats === 3 ? 4 : 3) : 0;
+  map.polyLevel = options.polyLevel ?? DEFAULT_MIX.polyLevel;
   const hits = [];
-  const last = { snare: -Infinity, hat: -Infinity, kick: -Infinity };
+  const last = { snare: -Infinity, hat: -Infinity, kick: -Infinity, perc: -Infinity };
   const section = songContext(track, map);
   for (let i = 0; i < map.count; i++) arrangeBar(track, grid, map, section, i, intensity, hits, last);
+  if (map.hyper) map.division *= 2;
   if (grid.nudge) {
     const delta = Math.round(grid.nudge * track.sampleRate);
     for (const hit of hits) hit.frame += delta;
     const inside = hits.filter(h => h.frame >= 0 && h.frame < track.length);
-    return { map: layout(track.duration, grid), hits: inside };
+    map.start += grid.nudge;
+    if (map.points) map.points = map.points.map(t => t + grid.nudge);
+    if (map.upbeats) map.upbeats = map.upbeats.map(t => t + grid.nudge);
+    return { map, hits: inside };
   }
   return { map, hits };
 }

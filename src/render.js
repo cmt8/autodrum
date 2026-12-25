@@ -12,9 +12,41 @@ function normalizeAttack(voice) {
   return voice.map(value => value * scale);
 }
 
+// Pitched slices of the kit for rapid fills. The envelope closes before
+// the cut to keep retriggered notes free of clicks.
+function sliceVoice(source, pitch, milliseconds, drive, hold = 1) {
+  const size = Math.round(milliseconds * 44.1);
+  const data = new Float32Array(size);
+  for (let i = 0; i < size; i++) {
+    const position = (i - i % hold) * pitch;
+    const j = Math.floor(position), t = position - j;
+    const value = (source[j] || 0) * (1 - t) + (source[j + 1] || 0) * t;
+    const edge = Math.min(1, (size - 1 - i) / 380);
+    data[i] = Math.tanh(drive * value) * edge;
+  }
+  return data;
+}
+
+// A short, bright rim tone gives the cross rhythm a separate register.
+function percussion(hat, frequency, decay, bend) {
+  const data = new Float32Array(Math.round(decay * 6 * 44100));
+  for (let i = 0; i < data.length; i++) {
+    const t = i / 44100;
+    const phase = 2 * Math.PI * frequency * t + bend * (1 - Math.exp(-230 * t));
+    const tone = Math.sin(phase) + 0.42 * Math.sin(1.64 * phase) + 0.17 * Math.sin(2.77 * phase);
+    const transient = 1.7 * (hat[i] || 0) * Math.exp(-190 * t);
+    data[i] = Math.min(1, i / 15, (data.length - 1 - i) / 80) *
+      Math.tanh(0.82 * tone + transient) * Math.exp(-t / decay);
+  }
+  return normalizeAttack(data);
+}
+
+const cache = new WeakMap();
+
 // A short layer made from the same kit provides a beater transient on small
 // speakers. Over a strong kick, omit the fundamental and use only this layer.
 function prepareKit(kit) {
+  if (cache.has(kit)) return cache.get(kit);
   const { kick, snare, hat } = kit;
   const attack = new Float32Array(Math.min(kick.length, 3969));
   for (let i = 0; i < attack.length; i++) {
@@ -24,20 +56,45 @@ function prepareKit(kit) {
     attack[i] = fade * Math.tanh(1.75 * (knock + 1.65 * tick));
   }
   const body = kick.map((v, i) => Math.tanh(1.35 * v + 0.44 * (attack[i] || 0)));
-  return {
+  const snap = sliceVoice(snare, 1.18, 157, 2.85);
+  for (let i = 0; i < snap.length; i++) {
+    const crack = (hat[i] || 0) * Math.exp(-i / 740);
+    const body = (snare[i - 525] || 0) + 0.48 * (snare[i - 970] || 0);
+    snap[i] = Math.tanh(snap[i] + 0.8 * crack + 0.65 * body) * Math.min(1, (snap.length - 1 - i) / 600);
+  }
+  const drive = body.map((v, i) => {
+    const t = i / 44100;
+    const bass = Math.sin(2 * Math.PI * (51 * t + 1.3 * (1 - Math.exp(-t * 62))));
+    return Math.tanh(v * 2.25 + 0.68 * bass * Math.exp(-18 * t)) * Math.min(1, (body.length - 1 - i) / 780);
+  });
+  const voices = {
     attack: normalizeAttack(attack),
     kick: normalizeAttack(body),
     snare: normalizeAttack(snare.map(v => Math.tanh(2.05 * v))),
-    hat: normalizeAttack(hat.map(v => Math.tanh(1.6 * v)))
+    hat: normalizeAttack(hat.map(v => Math.tanh(1.6 * v))),
+    snap: normalizeAttack(snap),
+    drive: normalizeAttack(drive),
+    click: normalizeAttack(sliceVoice(attack, 1.1, 64, 2.6)),
+    clap: normalizeAttack(sliceVoice(snap, 0.87, 97, 1.63)),
+    chip: normalizeAttack(sliceVoice(snare, 1.56, 46, 3.2)),
+    crush: normalizeAttack(sliceVoice(snare, 0.76, 52, 3.7, 4)),
+    hiss: normalizeAttack(sliceVoice(hat, 1.08, 56, 1.8)),
+    open: normalizeAttack(sliceVoice(hat, 0.83, 130, 1.8)),
+    tick: normalizeAttack(sliceVoice(hat, 1.52, 32, 2.4)),
+    bell: percussion(hat, 817, 0.041, 2.8),
+    rim: percussion(hat, 1130, 0.024, 1.6),
+    zap: percussion(hat, 700, 0.033, 36)
   };
+  cache.set(kit, voices);
+  return voices;
 }
 
 export function renderDrums(length, kit, hits, muted = []) {
   const out = new Float32Array(length);
   const voices = prepareKit(kit);
-  for (const { frame, instrument, gain, role } of hits) {
+  for (const { frame, instrument, gain, role, voice: variant } of hits) {
     if (muted.includes(instrument)) continue;
-    const voice = voices[role === 'attack' ? 'attack' : instrument];
+    const voice = voices[variant || (role === 'attack' ? 'attack' : instrument)];
     const size = Math.min(voice.length, length - frame);
     for (let i = 0; i < size; i++) out[frame + i] += gain * voice[i];
   }

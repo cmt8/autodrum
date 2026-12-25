@@ -1,4 +1,8 @@
 const shapes = {
+  groove: '<path d="M3 16v-5m4.5 9V4M12 16V8m4.5 11V5m4.5 9v-4" stroke-width="2.4"/>',
+  bolt: '<path d="m13.5 2-10 12h7l-1 8 11-13h-8L14 2z" fill="currentColor" stroke-width="1.4"/>',
+  cross: '<path d="M2 7h20M2 17h20" stroke-width="1.35"/><g fill="currentColor" stroke="none"><circle cx="3" cy="7" r="2.5"/><circle cx="12" cy="7" r="2.5"/><circle cx="21" cy="7" r="2.5"/><circle cx="3" cy="17" r="2.2"/><circle cx="9" cy="17" r="2.2"/><circle cx="15" cy="17" r="2.2"/><circle cx="21" cy="17" r="2.2"/></g>',
+  down: '<path d="m6 9 6 6 6-6" stroke-width="2.4"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.8 2.8 0 0 1 5.5.5c0 2.3-2.8 2.6-2.8 4.1M12 16.8h.01"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.8h.01"/>',
   upload: '<path d="M12 15V3m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
