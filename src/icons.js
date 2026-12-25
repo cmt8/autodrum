@@ -1,4 +1,6 @@
 const shapes = {
+  shuffle: '<path d="M3 6h2c5.8 0 7.2 12 13 12h3m-3-3 3 3-3 3M3 18h2c2 0 3.3-1.2 4.9-3.6M14.1 9.6C15.7 7.2 17 6 19 6h2m-3-3 3 3-3 3"/>',
+  synth: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 11v8m4-8v8m4-8v8m4-8v8M2 10h20M6 7.5h.01M9 7.5h.01M16 7.5h2"/>',
   groove: '<path d="M3 16v-5m4.5 9V4M12 16V8m4.5 11V5m4.5 9v-4" stroke-width="2.4"/>',
   bolt: '<path d="m13.5 2-10 12h7l-1 8 11-13h-8L14 2z" fill="currentColor" stroke-width="1.4"/>',
   cross: '<path d="M2 7h20M2 17h20" stroke-width="1.35"/><g fill="currentColor" stroke="none"><circle cx="3" cy="7" r="2.5"/><circle cx="12" cy="7" r="2.5"/><circle cx="21" cy="7" r="2.5"/><circle cx="3" cy="17" r="2.2"/><circle cx="9" cy="17" r="2.2"/><circle cx="15" cy="17" r="2.2"/><circle cx="21" cy="17" r="2.2"/></g>',

@@ -1,6 +1,7 @@
 import { estimateGrid } from './tempo.js';
 import { tracePulse } from './pulse.js';
 import { flatnessMeter, spectralFlux } from './texture.js';
+import { analyzeHarmony } from './harmony.js';
 
 const clamp = x => Math.max(0, Math.min(1, x));
 const EPS = 1e-8;
@@ -220,6 +221,8 @@ export function analyze(x, sampleRate, progress = () => {}) {
     grid = tracePulse({ grid, sub, shimmer, events, bands, fps, level, duration,
       tonalFlux: () => spectralFlux(x, sampleRate, hop, level) });
   }
+  progress(0.96);
+  const harmony = analyzeHarmony(x, sampleRate, level);
   progress(1);
-  return { peaks, events, energy, level, grid, sampleRate, duration, length: x.length };
+  return { peaks, events, energy, level, harmony, grid, sampleRate, duration, length: x.length };
 }

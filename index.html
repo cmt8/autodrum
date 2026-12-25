@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#0e0f11">
-  <meta name="description" content="Add Adaptive or Hyperpop drums and polyrhythms to a song. Listen, adjust the mix and export a WAV in your browser.">
+  <meta name="description" content="Add adaptive drums or flip a song into a Hyperloop remix with dynamic synth bass, glitch edits and polyrhythms. Mix and export stems in your browser.">
   <title>AutoDrum — Drum Studio</title>
   <link rel="icon" type="image/svg+xml" href="assets/mark.svg">
   <link rel="stylesheet" href="style.css">
@@ -57,6 +57,7 @@
           <button data-mode="original" aria-pressed="false" title="Original (1)">Original</button>
           <button data-mode="enhanced" aria-pressed="true" title="Enhanced (2)"><i data-icon="wave"></i>Enhanced</button>
           <button data-mode="drums" aria-pressed="false" title="Drums only (3)">Drums only</button>
+          <button data-mode="bass" id="bass-solo" aria-pressed="false" title="Bass only (4)" hidden>Bass only</button>
         </div>
         <div class="monitor">
           <button class="icon" id="mute" title="Mute playback (M)" aria-label="Mute playback" aria-pressed="false"><i data-icon="volume"></i></button>
@@ -65,13 +66,13 @@
       </div>
       <div class="arranger">
         <div class="style-picker">
-          <span id="style-label">Drum mode</span>
-          <div class="style-buttons" role="group" aria-labelledby="style-label">
+          <span id="style-label">Mode</span>
+          <div class="style-buttons" role="group" aria-label="Arrangement mode">
             <button id="adaptive" data-style="adaptive" aria-pressed="true" title="Fill gaps and support the existing beat"><i data-icon="groove"></i>Adaptive</button>
-            <button id="hyperpop" data-style="hyperpop" aria-pressed="false" title="Speed and pitch up the song with punchy kicks, snare chops and rolls"><i data-icon="bolt"></i>Hyperpop</button>
+            <button id="hyperpop" data-style="hyperloop" aria-pressed="false" title="Hyperpop drums, a dynamic bassline and beat-synced edits"><i data-icon="bolt"></i>Hyperloop</button>
           </div>
           <label class="select-control" id="speed-control" hidden>
-            <select id="speed" aria-label="Hyperpop speed" title="Changes playback speed and pitch in the player and both WAVs">
+            <select id="speed" aria-label="Hyperloop speed" title="Changes playback speed and pitch in the player and all WAVs">
               <option value="105">1.05×</option><option value="110">1.10×</option>
               <option value="115">1.15×</option><option value="120" selected>1.20×</option>
               <option value="125">1.25×</option><option value="130">1.30×</option>
@@ -81,6 +82,7 @@
             <i data-icon="down"></i>
           </label>
         </div>
+        <button class="button small" id="reroll" hidden title="Try a different bass pattern and set of edits"><i data-icon="shuffle"></i><span id="take">Take 1</span></button>
         <div class="cross-picker">
           <button id="polyrhythm" role="switch" aria-checked="false" aria-describedby="poly-help">
             <i data-icon="cross"></i>Polyrhythm<span class="toggle" aria-hidden="true"></span>
@@ -101,6 +103,7 @@
         <div class="section-head">
           <h2 id="pattern-heading">Drum pattern</h2>
           <button class="quiet info" id="pattern-info" title="About the drum pattern" aria-label="About the drum pattern"><i data-icon="info"></i></button>
+          <span id="section-label" hidden></span>
           <div class="bar-select">
             <button id="bar-prev" class="icon" aria-label="Previous bar" title="Previous bar"><i data-icon="left"></i></button>
             <div id="bar-label">Bar <span id="bar">1</span><span class="slash">/</span><span id="bars">—</span></div>
@@ -128,6 +131,14 @@
             <div class="steps" role="img" aria-label="Cross rhythm"></div>
             <button class="icon isolate" title="Mute percussion" aria-label="Mute percussion" aria-pressed="false"><i data-icon="volume"></i></button>
           </div>
+          <div class="pattern-line bass" data-drum="bass" hidden>
+            <div class="instrument"><img src="assets/bass.svg" alt=""><span>Bass</span></div>
+            <div class="piano-roll">
+              <div class="steps" role="img" aria-label="Bass notes"></div>
+              <div id="bass-notes" aria-hidden="true"></div>
+            </div>
+            <button class="icon isolate" title="Mute bass" aria-label="Mute bass" aria-pressed="false"><i data-icon="volume"></i></button>
+          </div>
         </div>
       </section>
       <section class="card mixer" aria-labelledby="mix-heading">
@@ -144,6 +155,15 @@
             <div><label for="intensity">Intensity</label><output for="intensity" id="intensity-val">60%</output></div>
             <input type="range" min="0" max="100" value="60" id="intensity" aria-describedby="intensity-help">
             <span class="visually-hidden" id="intensity-help">From a sparse backbeat to denser patterns with extra kick, hats and ghost notes.</span>
+          </div>
+          <div class="slider" id="bass-mix" hidden>
+            <div><label for="bass-level">Bass level</label><output for="bass-level" id="bass-val">75%</output></div>
+            <input type="range" min="0" max="100" value="75" id="bass-level">
+          </div>
+          <div class="slider" id="chaos-mix" hidden>
+            <div><label for="chaos">Chaos</label><output for="chaos" id="chaos-val">74%</output></div>
+            <input type="range" min="0" max="100" value="74" id="chaos" aria-describedby="chaos-help" title="More stutters, rewinds, tape stops and bass distortion">
+            <span class="visually-hidden" id="chaos-help">Controls the song edits, pumping and bass distortion. At zero, the sped-up song plays without edits.</span>
           </div>
           <div class="slider" id="poly-mix" hidden>
             <div><label for="poly-level">Polyrhythm level</label><output for="poly-level" id="poly-val">65%</output></div>

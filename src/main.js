@@ -12,7 +12,9 @@ const timeline = new Timeline(seek);
 let session, track, grid, name;
 let muted = new Set();
 const query = new URLSearchParams(location.search);
-let mix = { ...DEFAULT_MIX, style: query.get('mode') === 'hyperpop' ? 'hyperpop' : 'adaptive',
+let mix = { ...DEFAULT_MIX, style: ['hyperloop', 'hyperpop'].includes(query.get('mode')) ? 'hyperloop' : 'adaptive',
+  take: /^[1-8]$/.test(query.get('take')) ? Number(query.get('take')) - 1 : DEFAULT_MIX.take,
+  chaos: /^(\d{1,2}|100)$/.test(query.get('chaos')) ? Number(query.get('chaos')) / 100 : DEFAULT_MIX.chaos,
   poly: ['3', '5'].includes(query.get('poly')) ? Number(query.get('poly')) : 0 };
 let animation, noticeTimer, redrawTimer, version = 0;
 let inFlight = false, pending = false, loading = false, exporting = false, renderFailed = false;
@@ -55,13 +57,19 @@ function setBusy(value) {
 }
 
 function refreshStyleUI() {
-  const hyper = mix.style === 'hyperpop';
+  const hyper = mix.style === 'hyperloop';
   const beats = grid?.beatsPerBar || 4;
   const cross = beats === 3 ? 4 : 3;
   for (const button of document.querySelectorAll('[data-style]')) {
     button.setAttribute('aria-pressed', String(button.dataset.style === mix.style));
   }
-  $('speed-control').hidden = !hyper;
+  for (const id of ['speed-control', 'reroll', 'bass-solo', 'bass-mix', 'chaos-mix', 'section-label']) {
+    $(id).hidden = !hyper;
+  }
+  $('take').textContent = 'Take ' + (mix.take + 1);
+  $('reroll').setAttribute('aria-label', 'Take ' + (mix.take + 1) + ' of 8. Try the next bassline and edits');
+  $('pattern-heading').textContent = hyper ? 'Pattern' : 'Drum pattern';
+  $('pattern-info').setAttribute('aria-label', hyper ? 'About the remix pattern' : 'About the drum pattern');
   $('speed').value = Math.round(mix.speed * 100);
   $('polyrhythm').setAttribute('aria-checked', String(Boolean(mix.poly)));
   $('ratio-control').hidden = $('poly-mix').hidden = !mix.poly;
@@ -77,6 +85,7 @@ function refreshStyleUI() {
 
 function refreshMixUI() {
   const ranges = [['drum-volume', 'volume-val', mix.volume], ['intensity', 'intensity-val', mix.intensity],
+    ['bass-level', 'bass-val', mix.bassLevel], ['chaos', 'chaos-val', mix.chaos],
     ['poly-level', 'poly-val', mix.polyLevel], ['monitor', null, player.monitor]];
   for (const [id, output, value] of ranges) {
     const percent = Math.round(value * 100);
@@ -170,7 +179,8 @@ async function load(file = null, demo = DEMOS.funk) {
   const progress = value => {
     if (id !== importID || !showProgress) return;
     body.querySelector('progress').value = 15 + 85 * value;
-    $('stage').textContent = value < 0.7 ? 'Finding drum hits…' : value < 1 ? 'Listening for the beat…' : 'Building the drum part…';
+    $('stage').textContent = value < 0.7 ? 'Finding drum hits…' : value < 0.96 ? 'Listening for the beat…' :
+      value < 1 ? 'Following the bass notes…' : mix.style === 'hyperloop' ? 'Building the remix…' : 'Building the drum part…';
   };
   try {
     if (file && !file.size) throw new Error('The selected file is empty.');
@@ -179,7 +189,8 @@ async function load(file = null, demo = DEMOS.funk) {
     const fresh = nextSession = new Session();
     const analysis = await fresh.analyze(buffer, samples, progress);
     if (id !== importID) return;
-    const next = { ...DEFAULT_MIX, style: mix.style, speed: mix.speed, poly: mix.poly };
+    const next = { ...DEFAULT_MIX, style: mix.style, speed: mix.speed, poly: mix.poly,
+      chaos: mix.chaos, take: mix.take };
     const pattern = arrange(analysis, analysis.grid, next.intensity, next);
     const result = await fresh.render(pattern, []);
     if (id !== importID) return;
@@ -194,9 +205,9 @@ async function load(file = null, demo = DEMOS.funk) {
     grid = track.grid;
     muted = new Set();
     mix = next;
-    player.setTrack(buffer, result, mix.volume);
+    player.setTrack(buffer, result, mix);
     timeline.setTrack(track);
-    timeline.setPattern(pattern, muted);
+    timeline.setPattern(pattern, muted, mix.bassLevel);
     displayTrack(file, demo);
     if (showProgress) sheet.close();
   } catch (e) {
@@ -214,16 +225,22 @@ async function load(file = null, demo = DEMOS.funk) {
 
 function rendering(busy) {
   $('studio').classList.toggle('rendering', busy);
+  $('bass-solo').disabled = busy && !player.bass;
   const speed = playbackSpeed(mix);
-  const status = speed === player.speed ? 'Updating drums…' : 'Preparing ' + speed.toFixed(2) + '× audio…';
+  const status = speed === player.speed ? (speed === 1 ? 'Updating drums…' : 'Updating remix…') :
+    'Preparing ' + speed.toFixed(2) + '× audio…';
   $('processing').textContent = busy ? status : '';
 }
 
 // Collapse rapid slider changes into one outstanding request plus the latest
 // desired pattern. Outdated worker results never replace a newer edit.
 function refreshPattern(delay = 0) {
+  if (mix.style !== 'hyperloop' && player.mode === 'bass') {
+    player.updateMix('enhanced', mix);
+    refreshMixUI();
+  }
   const pattern = arrange(track, grid, mix.intensity, mix);
-  timeline.setPattern(pattern, muted);
+  timeline.setPattern(pattern, muted, mix.bassLevel);
   refreshTimingUI();
   $('export').disabled = true;
   rendering(true);
@@ -239,9 +256,10 @@ async function renderLatest() {
   inFlight = true;
   pending = false;
   try {
-    const result = await active.render(timeline.pattern, muted, player.speed);
+    const levels = mix.bassLevel ? muted : [...muted, 'bass'];
+    const result = await active.render(timeline.pattern, levels, player.speed);
     if (job === version) {
-      player.setDrums(result, mix.volume);
+      player.setDrums(result, mix);
       timeline.update(player.sourceTime, player.playing);
       renderFailed = false;
     }
@@ -306,7 +324,7 @@ $('bar-next').onclick = () => goBar(1);
 
 for (const button of document.querySelectorAll('[data-mode]')) {
   button.onclick = () => {
-    player.updateMix(button.dataset.mode, mix.volume);
+    player.updateMix(button.dataset.mode, mix);
     refreshMixUI();
   };
 }
@@ -320,6 +338,22 @@ for (const button of document.querySelectorAll('[data-style]')) {
 $('speed').onchange = () => {
   mix.speed = Number($('speed').value) / 100;
   refreshPattern(65);
+};
+$('reroll').onclick = () => {
+  mix.take = (mix.take + 1) % 8;
+  refreshPattern();
+};
+$('bass-level').oninput = e => {
+  const wasActive = mix.bassLevel > 0;
+  mix.bassLevel = e.target.valueAsNumber / 100;
+  player.updateMix(player.mode, mix);
+  refreshMixUI();
+  if (wasActive !== (mix.bassLevel > 0)) refreshPattern(65);
+};
+$('chaos').oninput = e => {
+  mix.chaos = e.target.valueAsNumber / 100;
+  refreshMixUI();
+  refreshPattern(95);
 };
 $('polyrhythm').onclick = () => {
   mix.poly = mix.poly ? 0 : Number($('ratio').value);
@@ -351,14 +385,14 @@ $('intensity').oninput = e => {
 };
 $('drum-volume').oninput = e => {
   mix.volume = e.target.valueAsNumber / 100;
-  player.updateMix(player.mode, mix.volume);
+  player.updateMix(player.mode, mix);
   refreshMixUI();
 };
 $('reset').onclick = () => {
   mix = { ...DEFAULT_MIX };
   $('ratio').value = '3';
   muted.clear();
-  player.updateMix(player.mode, mix.volume);
+  player.updateMix(player.mode, mix);
   refreshMixUI();
   refreshPattern();
 };
@@ -502,12 +536,26 @@ function showExport() {
   const noDrums = mix.volume === 0 || !timeline.pattern.hits.some(h => h.gain && !muted.has(h.instrument));
   const channel = player.source.numberOfChannels === 1 ? 'Mono' : 'Stereo';
   const { speed, poly, beats } = timeline.pattern.map;
-  const mode = speed === 1 ? 'Adaptive' : 'Hyperpop at ' + speed.toFixed(2) + '×';
+  const hyper = speed !== 1;
+  const mode = hyper ? 'Hyperloop · Take ' + (mix.take + 1) + ' at ' + speed.toFixed(2) + '×' : 'Adaptive';
+  const noBass = !mix.bassLevel || muted.has('bass') || !timeline.pattern.loop?.notes.length;
+  const warning = [noDrums && 'Drums', hyper && noBass && 'Bass'].filter(Boolean).join(' and ');
+  const extra = hyper ? `
+    <button class="choice" id="download-bass">
+      <span class="type">${icon('synth')}</span>
+      <span><strong>Bass only</strong><small>Generated synth bass · Mono</small></span>
+      ${icon('download')}
+    </button>
+    <button class="choice" id="download-bed">
+      <span class="type">${icon('shuffle')}</span>
+      <span><strong>Edited song</strong><small>Sped-up song with the selected effects · ${channel}</small></span>
+      ${icon('download')}
+    </button>` : '';
   openSheet('Export WAV', `
-    <p class="copy">${mode}${poly ? ' with ' + poly + ':' + beats + ' polyrhythm' : ''}. Both files start at 0:00, match the player’s speed and include your drum mix and mutes.</p>
+    <p class="copy">${mode}${poly ? ' with ' + poly + ':' + beats + ' polyrhythm' : ''}. All files start at 0:00 and include your levels and mutes.${hyper ? ' Stack the three stems at unity gain to recreate the mix.' : ''}</p>
     <button class="choice" id="download-mix">
       <span class="type">${icon('wave')}</span>
-      <span><strong>Enhanced mix</strong><small>${speed > 1 ? 'Sped-up' : 'Original'} song with added drums · ${channel}</small></span>
+      <span><strong>Enhanced mix</strong><small>${hyper ? 'Edited song, drums and bass' : 'Original song with added drums'} · ${channel}</small></span>
       ${icon('download')}
     </button>
     <button class="choice" id="download-stem">
@@ -515,31 +563,33 @@ function showExport() {
       <span><strong>Drums only</strong><small>Added drums in isolation · Mono</small></span>
       ${icon('download')}
     </button>
+    ${extra}
     <div class="export-meta">WAV &nbsp; · &nbsp; 16-bit PCM &nbsp; · &nbsp; ${RATE / 1000} kHz &nbsp; · &nbsp; ${$('duration').textContent}</div>
-    <p class="copy warning" role="status" id="export-warning" ${noDrums ? '' : 'hidden'}>The added drums are silent with these settings.</p>
+    <p class="copy warning" role="status" id="export-warning" ${warning ? '' : 'hidden'}>${warning} will be silent with these settings.</p>
   `, 'export');
-  $('download-mix').onclick = () => saveWav(false);
-  $('download-stem').onclick = () => saveWav(true);
+  for (const id of ['mix', 'stem', 'bass', 'bed']) {
+    const button = $('download-' + id);
+    if (button) button.onclick = () => saveWav(id === 'stem' ? 'drums' : id, button);
+  }
 }
 
-async function saveWav(drumsOnly) {
+async function saveWav(part, selected) {
   if (exporting || !track) return;
   exporting = true;
-  const buttons = [$('download-mix'), $('download-stem'), $('close')];
+  const buttons = [...body.querySelectorAll('button.choice'), $('close')];
   buttons.forEach(b => { b.disabled = true; });
-  const selected = buttons[Number(drumsOnly)];
   const status = selected.querySelector('strong');
   const label = status.textContent;
   status.textContent = 'Rendering…';
   try {
-    const bytes = await session.request('export', { volume: mix.volume, drumsOnly });
+    const bytes = await session.request('export', { volume: mix.volume, bassLevel: mix.bassLevel, part });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
     const { speed, poly, beats } = timeline.pattern.map;
-    const style = speed > 1 ? ' - Hyperpop ' + speed.toFixed(2) + 'x' : '';
+    const style = speed > 1 ? ' - Hyperloop ' + speed.toFixed(2) + 'x - Take ' + (mix.take + 1) : '';
     const cross = poly ? ' - ' + poly + ' over ' + beats : '';
     link.download = name.replace(/[\\/:*?"<>|]/g, '-').slice(0, 160) + style + cross +
-      (drumsOnly ? ' - Drums.wav' : ' - Enhanced.wav');
+      ' - ' + ({ mix: 'Enhanced', drums: 'Drums', bass: 'Bass', bed: 'Edited song' })[part] + '.wav';
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -562,14 +612,16 @@ function showHelp() {
   openSheet('How AutoDrum works', `
     <div class="explain"><strong>1. Import a song</strong>
     <p>Choose a file or drop it anywhere. AutoDrum finds the pulse and listens for existing percussion in your browser.</p></div>
-    <div class="explain"><strong>2. Choose a drum mode</strong>
-    <p>Adaptive fills gaps and supports soft hits. Hyperpop raises speed and pitch, then adds punchy kicks, chopped snares and hat rolls. Choose a speed beside Hyperpop. Original plays the song alone at that speed so you can compare.</p></div>
+    <div class="explain"><strong>2. Choose a mode</strong>
+    <p>Adaptive fills gaps and supports soft hits. Hyperloop raises speed and pitch, adds hyperpop drums and follows the song with a synth bassline. Original plays the unedited song at that speed for comparison.</p></div>
+    <div class="explain"><strong>Shape a Hyperloop remix</strong>
+    <p>Click Take to cycle through eight bass patterns and sets of edits. Chaos adds distortion, pumping, stutters, reverses and tape stops. Turn Chaos down to zero for a clean backing track. Use Bass only to hear the synth.</p></div>
     <div class="explain"><strong>3. Add a polyrhythm</strong>
     <p>Turn on Polyrhythm for an independent percussion part. For example, 3:4 plays three evenly spaced hits across four beats. Try 5:4 for a busier part. Adjust its own level or mute the Perc row.</p></div>
     <div class="explain"><strong>4. Make it fit</strong>
     <p>Drum volume at 75% follows the song’s level. Lower intensity for a simpler beat. To correct timing, pause on a downbeat and use Timing to set beat one. Use detected restores automatic timing.</p></div>
     <div class="explain"><strong>5. Export WAV</strong>
-    <p>Save the enhanced mix, the added drums, or both. Playback volume and listening mode don’t affect your files.</p></div>
+    <p>Save the mix or isolated stems. Hyperloop also exports the synth bass and edited song. Playback volume and listening mode don’t affect the files.</p></div>
     <button class="button primary wide" id="got-it">Got it</button>
   `, 'help');
   $('got-it').onclick = closeSheet;
@@ -577,11 +629,12 @@ function showHelp() {
 $('help').onclick = showHelp;
 $('pattern-info').onclick = () => {
   const { beats, division, poly } = timeline.pattern.map;
-  openSheet('Reading the drum pattern', `
-    <p class="copy">Each row shows the added hits for one drum. Each bar has ${beats} beats with ${division} steps per beat. Brighter blocks mark full hits and dimmer blocks mark quieter accents.</p>
+  openSheet('Reading the pattern', `
+    <p class="copy">Each bar has ${beats} beats with ${division} steps per beat. Brighter blocks mark full hits and dimmer blocks mark quieter accents.</p>
+    ${timeline.pattern.loop ? '<p class="copy">The violet notes show the pitch and length of the bass part. Pink marks above the waveform show song edits. The label beside Pattern shows the current section or effect.</p>' : ''}
     ${poly ? '<p class="copy">The Perc row divides the same bar into ' + poly + ' equal pulses. The gold edge marks each attack.</p>' : ''}
     <p class="copy">The pattern follows playback. Use the arrows to move by one bar or click the waveform to jump. The thin colored marks below the waveform show the same hits across the song.</p>
-    <p class="copy">Mute any row with its speaker button. To change the pattern, adjust Intensity. Existing drums stay in the original song.</p>
+    <p class="copy">Mute any row with its speaker button. To change the density, adjust Intensity. Existing drums stay in the original song.</p>
     <button class="button primary wide" id="got-it">Got it</button>
   `, 'pattern');
   $('got-it').onclick = closeSheet;
@@ -589,6 +642,7 @@ $('pattern-info').onclick = () => {
 const shortcuts = [
   ['Play or pause', 'Space'], ['Restart', 'Home'], ['Seek five seconds', '← →'],
   ['Previous or next bar', '[ ]'], ['Original, Enhanced, Drums only', '1 2 3'],
+  ['Bass only in Hyperloop', '4'], ['Next Hyperloop take', 'R'],
   ['Toggle loop', 'L'], ['Mute playback', 'M'], ['Adjust timing', 'T'], ['Import audio', 'I'], ['Export WAV', 'E']
 ];
 $('shortcuts').onclick = () => openSheet('Keyboard shortcuts',
@@ -604,7 +658,9 @@ window.addEventListener('keydown', e => {
     arrowright: () => seek(Math.min(player.duration - 0.01, player.position + (e.shiftKey ? 0.05 : 5)) * player.speed),
     '[': () => goBar(-1), ']': () => goBar(1),
     l: () => $('loop').click(), m: () => $('mute').click(), e: () => $('export').click(),
-    i: showImport, t: showTiming, '?': () => $('shortcuts').click()
+    i: showImport, t: showTiming, '?': () => $('shortcuts').click(),
+    r: () => { if (!$('reroll').hidden) $('reroll').click(); },
+    4: () => { if (!$('bass-solo').hidden) $('bass-solo').click(); }
   };
   if (['1','2','3'].includes(e.key)) document.querySelectorAll('[data-mode]')[Number(e.key) - 1].click();
   else if (Object.hasOwn(actions, e.key.toLowerCase())) {

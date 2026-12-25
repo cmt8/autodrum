@@ -548,3 +548,119 @@ progress::-webkit-progress-value { background:var(--accent); border-radius:6px }
 @media(prefers-reduced-motion:reduce) {
   .rendering .style-buttons button[aria-pressed=true] .glyph { animation:none }
 }
+
+/* Hyperloop adds a pitched lane and an independent set of mix controls. */
+.hyper .cross-picker { margin-left:auto }
+#reroll { background:#292431; color:#e6d6ff; border-color:#504162; height:36px }
+#reroll .glyph { color:#c398ff }
+#reroll:hover { background:#393045; border-color:#8a68b2 }
+#section-label {
+  font:500 11px var(--mono); color:#d2acff; background:#342a42; letter-spacing:.05em;
+  padding:4px 8px; border-radius:5px; white-space:nowrap; text-transform:uppercase;
+}
+#section-label.effect { color:#ff9ac7; background:#422737 }
+#bass-solo[aria-pressed=true] { color:#e0c8ff; background:#403451 }
+.bass { --hit:#cc91ff }
+.piano-roll { position:relative; min-width:0; overflow:hidden; border-radius:4px }
+.bass .step.hit { background:#473657; box-shadow:none }
+#bass-notes { position:absolute; inset:1px 0 2px }
+.silent #bass-notes { opacity:.35 }
+.note {
+  container:note / inline-size; position:absolute; height:43%; min-width:3px; border-radius:3px;
+  background:var(--hit); box-shadow:inset -1px 0 #27272d; color:#29103f; overflow:hidden;
+}
+.note.slide { background:linear-gradient(115deg,#ff8eca,#cc91ff 70%) }
+@container note (min-width:26px) {
+  .note::after {
+    content:attr(data-name); position:absolute; inset:0; display:grid; place-items:center;
+    font:500 10px/1 var(--mono);
+  }
+}
+#bass-level { --fill:#c993ff }
+#bass-val { color:#d2acff }
+#chaos { --fill:#ff82b4 }
+#chaos-val { color:#ff98c0 }
+.hyper .rack { --row:40px; --space:10px; --top:20px }
+.hyper .patterns, .hyper .sliders { gap:var(--space); margin-top:var(--top) }
+.hyper .instrument img { height:var(--row) }
+.hyper .sliders { flex-direction:column }
+.hyper .slider {
+  display:grid; grid-template-columns:108px minmax(0,1fr) 36px; gap:9px; align-items:center;
+  flex:none; height:var(--row);
+}
+.hyper .slider>div { display:contents; font-size:13px }
+.hyper .slider label { grid-area:1/1 }
+.hyper .slider input { grid-area:1/2 }
+.hyper .slider output { grid-area:1/3; text-align:right }
+@media(min-width:831px) and (max-height:920px) {
+  .hyper .rack { --row:35px; --space:8px; --top:15px }
+  .hyper .has-poly { --row:34px; --space:6px }
+}
+@media(min-width:831px) and (max-height:810px) {
+  .hyper .rack { --row:33px; --space:6px; --top:11px }
+  .hyper .has-poly { --row:30px; --space:4px; --top:9px }
+  .hyper .has-poly .steps { height:25px }
+  .hyper .has-poly .isolate { height:30px }
+}
+@media(min-width:861px) and (min-height:811px) and (max-height:880px) {
+  .hyper #timeline { height:clamp(120px,calc(75vh - 498px),164px) }
+  .hyper .rack { --top:12px }
+  .hyper .has-poly { --space:5px }
+  .hyper .transport { min-height:80px }
+}
+@media(min-width:861px) and (max-height:730px) {
+  .hyper .has-poly { --space:3px }
+}
+@media(min-width:831px) and (max-width:1100px) {
+  .hyper .slider { grid-template-columns:99px minmax(0,1fr) 32px; gap:5px }
+  .hyper .slider>div, .hyper .slider output { font-size:12px }
+  .hyper .switcher button { padding-inline:10px }
+  .hyper .transport { display:flex; justify-content:space-between }
+}
+@media(max-width:960px) {
+  .hyper #style-label { display:none }
+  .hyper .arranger { gap:9px }
+  .hyper .switcher button { padding-inline:8px }
+  .hyper .style-buttons button { padding-inline:10px }
+  .hyper #reroll { padding-inline:10px }
+}
+@media(max-width:830px) {
+  .hyper .rack { --row:34px; --space:8px; --top:14px }
+  .hyper .switcher button { padding-inline:6px; gap:4px }
+  .hyper .switcher .glyph { display:none }
+  .hyper #polyrhythm { gap:6px }
+}
+@media(max-width:730px) {
+  .hyper .arranger { display:grid; grid-template-columns:auto 1fr }
+  .hyper .style-picker { grid-column:1 / -1 }
+  .hyper .style-buttons { flex:1 }
+  .hyper .style-buttons button { flex:1; padding-inline:4px }
+  .hyper .switcher button { padding-inline:3px; font-size:12px }
+}
+@media(max-width:540px) {
+  .hyper .rack { --row:33px; --space:7px; --top:11px }
+  .hyper .slider { grid-template-columns:104px minmax(0,1fr) 33px; gap:7px }
+  .hyper #reroll { font-size:12px; height:34px; gap:6px }
+  .hyper #polyrhythm { font-size:12px }
+  .hyper #polyrhythm .glyph { display:none }
+  .hyper .switcher button { padding-inline:2px; font-size:11.5px }
+  #section-label { font-size:10px; padding:3px 6px }
+  .note::after { font-size:9px }
+}
+@media(max-width:400px) {
+  .hyper .arranger, .hyper .cross-picker { gap:6px }
+  .hyper #polyrhythm { gap:5px }
+  .hyper #polyrhythm .toggle { margin-left:0 }
+  .hyper #reroll { padding-inline:7px }
+  .hyper .style-buttons button { gap:3px; font-size:11.5px }
+  .hyper .switcher button { padding-inline:1px; font-size:11px }
+  .hyper #bar-label .slash { padding-inline:3px }
+  #section-label { letter-spacing:0; font-size:9px; padding-inline:4px }
+}
+@media(max-width:365px) {
+  .hyper #pattern-info, .hyper #reroll .glyph { display:none }
+  .hyper .style-buttons .glyph { width:12px }
+  .hyper .switcher button { font-size:10.5px }
+  .hyper .slider { grid-template-columns:98px minmax(0,1fr) 32px; gap:6px }
+  .hyper .slider>div { font-size:12px }
+}

@@ -84,7 +84,7 @@ export class Session {
 
   render(pattern, muted, sourceSpeed = 1) {
     return this.request('render', {
-      hits: pattern.hits, muted: [...muted], speed: pattern.map.speed, sourceSpeed
+      hits: pattern.hits, loop: pattern.loop, muted: [...muted], speed: pattern.map.speed, sourceSpeed
     });
   }
 
@@ -99,6 +99,12 @@ export class Session {
 function smooth(param, target, now) {
   param.cancelScheduledValues(now);
   param.setTargetAtTime(target, now, 0.004);
+}
+
+function asBuffer(channels) {
+  const buffer = new AudioBuffer({ length: channels[0].length, numberOfChannels: channels.length, sampleRate: RATE });
+  channels.forEach((data, channel) => buffer.copyToChannel(data, channel));
+  return buffer;
 }
 
 export class Player {
@@ -116,7 +122,11 @@ export class Player {
   get sourceTime() { return this.position * this.speed; }
   get position() {
     if (!this.playing) return this.offset;
-    const time = this.offset + Math.max(0, this.context.currentTime - this.start);
+    return this.positionAt(this.context.currentTime);
+  }
+
+  positionAt(when) {
+    const time = this.offset + Math.max(0, when - this.start);
     return this.loop ? time % this.duration : Math.min(this.duration, time);
   }
 
@@ -131,45 +141,63 @@ export class Player {
     if (this.context.state !== 'running') await this.context.resume();
   }
 
-  setTrack(buffer, result, volume) {
+  setTrack(buffer, result, mix) {
     this.pause();
     this.source = buffer;
     this.speed = 1;
     this.offset = 0;
     this.mode = 'enhanced';
-    this.setDrums(result, volume);
+    this.setDrums(result, mix);
   }
 
-  setDrums({ drums, peaks, speed, audio }, volume) {
-    let source = this.source;
-    if (audio.length) {
-      source = new AudioBuffer({ length: drums.length, numberOfChannels: audio.length, sampleRate: RATE });
-      audio.forEach((data, channel) => source.copyToChannel(data, channel));
-    }
-    const stem = new AudioBuffer({ length: drums.length, numberOfChannels: 1, sampleRate: RATE });
-    stem.copyToChannel(drums, 0);
-    const resume = this.playing;
-    this.pause();
-    this.offset = Math.min(source.duration, this.offset * this.speed / speed);
+  setDrums({ drums, peaks, speed, audio, edited, bass }, mix) {
+    const source = audio.length ? asBuffer(audio) : this.source;
+    const bed = edited.length ? asBuffer(edited) : null;
+    const stem = asBuffer([drums]);
+    const low = bass ? asBuffer([bass]) : null;
+    // Keep the old mix playing until the exact sample where the replacement
+    // starts. Repeated take changes must not insert gaps or change tempo.
+    const fade = 0.012;
+    const previous = this.pair;
+    const when = previous ? Math.max(this.context.currentTime + 0.012, previous.ready) : 0;
+    const position = previous ? this.positionAt(when) : this.offset;
+    const ending = previous && !this.loop && position >= this.duration - 0.001;
+    this.offset = Math.min(source.duration, position * this.speed / speed);
     this.speed = speed;
     this.source = source;
     this.stem = stem;
+    this.edited = bed;
+    this.bass = low;
     this.peaks = peaks;
-    this.volume = volume;
-    if (resume) this.play();
+    this.volume = mix.volume;
+    this.bassLevel = mix.bassLevel;
+    if (previous && !ending) {
+      previous.group.gain.setValueAtTime(1, when);
+      previous.group.gain.linearRampToValueAtTime(0, when + fade);
+      for (const { node } of previous.voices) node.stop(when + fade + 0.002);
+      this.pair = null;
+      this.play(when, fade);
+    }
   }
 
   gains() {
-    const gain = headroom(this.peaks, this.volume);
-    return [this.mode === 'drums' ? 0 : gain, this.mode === 'original' ? 0 : gain * drumGain(this.volume)];
+    const gain = headroom(this.peaks, this.volume, this.bassLevel);
+    const full = this.mode === 'enhanced';
+    return {
+      source: this.mode === 'original' || (full && !this.edited) ? gain : 0,
+      edited: full ? gain : 0,
+      stem: full || this.mode === 'drums' ? gain * drumGain(this.volume) : 0,
+      bass: full || this.mode === 'bass' ? gain * this.bassLevel : 0
+    };
   }
 
-  updateMix(mode, volume) {
+  updateMix(mode, { volume, bassLevel }) {
     this.mode = mode;
     this.volume = volume;
+    this.bassLevel = bassLevel;
     if (!this.playing) return;
     const gains = this.gains();
-    this.pair.voices.forEach(({ level }, i) => smooth(level.gain, gains[i], this.context.currentTime));
+    this.pair.voices.forEach(({ level, name }) => smooth(level.gain, gains[name], this.context.currentTime));
   }
 
   setMonitor(volume) {
@@ -183,26 +211,26 @@ export class Player {
     if (this.playing) this.seek(current);
   }
 
-  play() {
+  play(when, fade = 0.004) {
     if (!this.source || this.playing) return;
     const ctx = this.context;
-    if (this.offset >= this.duration - 0.001) this.offset = 0;
-    const start = this.start = ctx.currentTime + 0.009;
+    if (when == null && this.offset >= this.duration - 0.001) this.offset = 0;
+    const start = this.start = when ?? ctx.currentTime + 0.009;
     const group = ctx.createGain();
     group.gain.setValueAtTime(0, start);
-    group.gain.linearRampToValueAtTime(1, start + 0.004);
+    group.gain.linearRampToValueAtTime(1, start + fade);
     group.connect(this.master);
     const gains = this.gains();
-    const voices = [this.source, this.stem].map((buffer, i) => {
+    const voices = Object.keys(gains).filter(name => this[name]).map(name => {
       const node = ctx.createBufferSource(), level = ctx.createGain();
-      node.buffer = buffer;
+      node.buffer = this[name];
       node.loop = this.loop;
-      level.gain.value = gains[i];
+      level.gain.value = gains[name];
       node.connect(level).connect(group);
       node.start(start, this.offset);
-      return { node, level };
+      return { node, level, name };
     });
-    const pair = this.pair = { group, voices };
+    const pair = this.pair = { group, voices, ready: start + fade };
     voices[0].node.onended = () => {
       group.disconnect();
       if (this.pair === pair) {
