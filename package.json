@@ -1,0 +1,17 @@
+{
+  "name": "autodrum",
+  "description": "Adaptive snare-led drum accompaniment in the browser",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test --test-isolation=none test/*.test.js",
+    "build": "node build.mjs",
+    "test:browser": "node test/browser.cjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.27.0",
+    "playwright": "^1.56.1"
+  }
+}

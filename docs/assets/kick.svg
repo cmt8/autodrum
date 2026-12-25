@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 72">
+  <defs>
+    <linearGradient id="shell" x2=".12" y2="1"><stop stop-color="#534582"/><stop offset=".23" stop-color="#bba4ff"/><stop offset=".5" stop-color="#8665de"/><stop offset="1" stop-color="#392c5e"/></linearGradient>
+    <linearGradient id="chrome" x2=".9" y2="1"><stop stop-color="#c7c1d4"/><stop offset=".2" stop-color="#7e7c90"/><stop offset=".5" stop-color="#eee8fa"/><stop offset=".7" stop-color="#6b6b7d"/><stop offset="1" stop-color="#e2dcea"/></linearGradient>
+    <linearGradient id="head" x2="1" y2="1"><stop stop-color="#59536c"/><stop offset=".7" stop-color="#191925"/><stop offset="1" stop-color="#161321"/></linearGradient>
+    <g id="stud"><rect x="-3" y="-1.75" width="6" height="3.5" rx=".8" fill="url(#chrome)" stroke="#33313a"/></g>
+  </defs>
+  <path d="m15 43-9 21m57-17 7 17" stroke="url(#chrome)" stroke-width="4"/>
+  <path d="M5 65h5m57 0h5" stroke="#797580" stroke-width="4"/>
+  <path d="M25 6c-28 1-29 52-3 54l24 5 7-55z" fill="url(#shell)" stroke="url(#chrome)" stroke-width="2.5"/>
+  <path d="m14 11 18 5M8 21l18 4M5 33l19 4m-15 8 16 5m-9 6 15 3" stroke="#392944" stroke-width="4"/>
+  <path d="m14 11 18 5M8 21l18 4M5 33l19 4m-15 8 16 5m-9 6 15 3" stroke="#b0abc3" stroke-width="1.7"/>
+  <ellipse cx="47" cy="37" rx="25" ry="29" fill="#a18af6" stroke="url(#chrome)" stroke-width="3.8"/>
+  <ellipse cx="47" cy="37" rx="21.7" ry="24.7" fill="url(#head)" stroke="#282039" stroke-width="1.7"/>
+  <circle cx="54" cy="48" r="4.6" fill="#10101b" stroke="#91899a" stroke-width="1.5"/>
+  <path d="m41 24 1-4m3 5 1-7m3 6 1-4" stroke="#c8baff" stroke-width="1.6" stroke-linecap="round"/>
+  <use href="#stud" x="47" y="8"/><use href="#stud" x="47" y="66"/><use href="#stud" x="22" y="37"/><use href="#stud" x="72" y="37"/><use href="#stud" x="29" y="17"/><use href="#stud" x="65" y="17"/><use href="#stud" x="29" y="57"/><use href="#stud" x="65" y="57"/>
+</svg>

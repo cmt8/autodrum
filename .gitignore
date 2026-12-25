@@ -1,0 +1,15 @@
+node_modules/
+dist/
+test-results/
+.env
+.env.*
+.DS_Store
+*.raw
+*.wav
+*.mp3
+*.flac
+!docs/assets/hat.wav
+!docs/assets/kick.wav
+!docs/assets/snare.wav
+!docs/assets/after-hours.flac
+!docs/assets/rush-hour.mp3

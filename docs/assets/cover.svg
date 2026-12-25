@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+ <defs>
+  <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#571b1b"/><stop offset=".32" stop-color="#fc5421"/><stop offset=".58" stop-color="#ffae56"/><stop offset="1" stop-color="#41171c"/></linearGradient>
+  <linearGradient id="sun" x2="0" y2="1"><stop stop-color="#ffdb81"/><stop offset="1" stop-color="#ff8945"/></linearGradient>
+  <linearGradient id="road" x2=".08" y2="1"><stop stop-color="#db5831"/><stop offset=".48" stop-color="#711e21"/><stop offset="1" stop-color="#200f17"/></linearGradient>
+  <filter id="grain" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".65" numOctaves="3" stitchTiles="stitch"/></filter>
+  <path id="palm" d="M1 93C4 74 5 53 2 30L.8 25C-4 26-7 32-6 39L-8 35L-9 38Q-12 28-3 24Q-15 23-19 35L-18 29L-22 30Q-18 19-5 21Q-15 14-25 21Q-19 10-3 19Q-8 8-19 7Q-7 4 1 18Q2 7 10 3Q5 9 4 20Q12 9 24 15Q12 14 7 21Q25 17 26 32Q21 25 8 24L13 26Q19 30 15 39Q13 31 5 26Q12 65 7 93Z"/>
+ </defs>
+ <path fill="url(#sky)" d="M0 0h200v200H0z"/>
+ <circle cx="106" cy="92" r="60" fill="url(#sun)"/>
+ <path fill="#fd7038" d="M45 91h122v2H45zm0 8h122v2H45zm0 7h122v3H45zm0 8h122v3H45z"/>
+ <path fill="#9a2f20" d="m0 97 16 1 13 9 16-5 15 8 14-2 7 6 14 0 22-19 6 4 6-3 18 8 23-15 30 9v54H0Z"/>
+ <path fill="#3c1518" d="m0 102 18 10 15-1 13 7 21-3 15 5 15 3 26-9 18-1 24-9 9 2 26-10v49H0Z"/>
+ <g fill="#140f16"><path d="m0 114 32 6 18 5 27 1 10 4 25 0 17-6 17 1 27-12 27-1v88H0Z"/>
+ <use href="#palm" transform="translate(36 25) rotate(7) scale(1.12)"/>
+ <use href="#palm" transform="translate(48 83) rotate(-6) scale(.55)"/>
+ <use href="#palm" transform="translate(62 104) scale(.27)"/>
+ <use href="#palm" transform="translate(172 44) rotate(-6) scale(.9)"/>
+ <use href="#palm" transform="translate(154 76) rotate(3) scale(.6)"/>
+ <use href="#palm" transform="translate(128 102) scale(.32)"/></g>
+ <path d="M96 130h10l96 70H-2z" fill="url(#road)"/>
+ <path d="m99 132-64 68h-8zm4 0 62 68h8zm-3 5 1 0v4h-1zm0 9h1l1 9h-3zm-1 17h3l1 20h-6z" fill="#ff834a"/>
+ <path opacity=".24" filter="url(#grain)" d="M0 0h200v200H0z" style="mix-blend-mode:overlay"/>
+</svg>
