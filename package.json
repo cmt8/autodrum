@@ -8,6 +8,7 @@
     "start": "node server.mjs",
     "test": "node --test --test-isolation=none test/*.test.js",
     "build": "node build.mjs",
+    "deploy": "node deploy.mjs",
     "test:browser": "node test/browser.cjs"
   },
   "devDependencies": {

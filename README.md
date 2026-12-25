@@ -1,10 +1,12 @@
 # AutoDrum
 
+[Open AutoDrum](https://cmt8.github.io/autodrum/) · [Try the dense drum demo](https://cmt8.github.io/autodrum/?demo=dense)
+
 Load a song, listen to the added snare, kick and closed hi-hat, and export an enhanced mix or a synchronized drum track. Audio analysis, playback and WAV rendering run in the browser. There is no account, upload endpoint, remote inference service or persistent project storage.
 
 ## Try it
 
-Open the standalone `AutoDrum.html` in a modern browser, or run `npm start` from the source folder with Node.js 22.8 or later. Visit [the local studio](http://localhost:3000/). The server only serves static assets from `docs/`. No installation is needed to serve it. To limit the server to your computer, use `HOST=127.0.0.1 npm start` on macOS or Linux.
+Open the [studio](https://cmt8.github.io/autodrum/) in a modern browser. For offline use, build and open `dist/AutoDrum.html`.
 
 - Press Space to play. Switch among **Original**, **Enhanced** and **Drums only** with 1, 2 and 3.
 - Under **Import audio**, try **Rush Hour** for a dense dance mix or **After Hours** for a sparse funk recording. Add `?demo=dense` to the studio URL to start on Rush Hour.
@@ -29,13 +31,15 @@ This is an experimental detector for mixed recordings. It estimates percussion w
 
 ## GitHub Pages
 
-The studio runs directly from `docs/`. In **Settings → Pages**, select **Deploy from a branch**, choose **main** and **/docs**, then save. Push changes to that directory to update the live site. No build command, credentials or backend are needed by the site.
+GitHub Pages serves the root of the `gh-pages` branch. Each release contains the exact contents of `docs/` from `main`. The app needs no backend or build step.
 
-All asset URLs are relative to the project path. To check a project site locally on macOS or Linux, run `BASE_PATH=/autodrum/ npm start` and visit [the project path](http://localhost:3000/autodrum/). For a different repository name, replace `autodrum` in both places.
+To update the live site, test your changes, commit them and push `main` to `origin`. Then run `npm run deploy` from that commit. The command publishes the committed site files to `gh-pages` without switching branches or force-pushing. Check the [Pages deployment](https://github.com/cmt8/autodrum/actions) before sharing the update.
 
 ## Build and test
 
-Use Node 24 for the same environment as development. Install development tools with `npm ci`.
+Run `npm start` with Node.js 22.8 or later to visit [the local studio](http://localhost:3000/). The server only serves static assets from `docs/` and does not require dependencies. To reproduce the Pages project path on your computer, run `HOST=127.0.0.1 BASE_PATH=/autodrum/ npm start` on macOS or Linux and visit [the project path](http://localhost:3000/autodrum/).
+
+Use Node 24 for the same environment as development. Install the build and test tools with `npm ci`.
 
 - `npm test` exercises fractional tempos, live tempo drift, time shifts at edits, triplet subdivisions, repeating three-beat accents, loud drum breaks, downbeat coverage, snare collisions, manual nudges and peak control. The test fixtures have known hit times.
 - `npm run build` writes `dist/AutoDrum.html`, including the worker, audio, artwork, fonts and font licenses.
