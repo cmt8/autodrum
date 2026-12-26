@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#f7f8fb">
-  <meta name="description" content="Add drums in Adaptive, pitch up your song in Hyperpop or use Hyperloop for a dynamic synth bassline. Mix and export stems in your browser.">
+  <meta name="description" content="Add drums in Adaptive or speed up your song with fast drums and optional synth bass in Hyper. Mix and export stems in your browser.">
   <title>AutoDrum</title>
   <link rel="icon" type="image/svg+xml" href="assets/nightmark.svg">
   <link rel="stylesheet" href="style.css">
@@ -78,8 +78,7 @@
         <div class="style-picker">
           <div class="style-buttons" role="group" aria-label="Arrangement mode">
             <button id="adaptive" data-style="adaptive" aria-pressed="true" title="Fill gaps and support the existing beat"><i data-icon="groove"></i>Adaptive</button>
-            <button id="hyperpop" data-style="hyperpop" aria-pressed="false" title="Speed up the song and add fast drums"><i data-icon="bolt"></i>Hyperpop</button>
-            <button id="hyperloop" data-style="hyperloop" aria-pressed="false" title="Add a dynamic bassline to the Hyperpop drums"><i data-icon="infinity"></i>Hyperloop</button>
+            <button id="hyper" data-style="hyper" aria-pressed="false" title="Speed up the song and add fast drums with optional bass"><i data-icon="bolt"></i>Hyper</button>
           </div>
           <label class="select-control" id="speed-control" hidden>
             <select id="speed" aria-label="Playback speed" title="Changes playback speed and pitch in the player and all WAVs">
@@ -168,7 +167,8 @@
           </div>
           <div class="slider" id="bass-mix" hidden>
             <div><label for="bass-level">Bass level</label><output for="bass-level" id="bass-val">75%</output></div>
-            <input type="range" min="0" max="100" value="75" id="bass-level">
+            <input type="range" min="0" max="100" value="75" id="bass-level" aria-describedby="bass-help">
+            <span class="visually-hidden" id="bass-help">Set to zero for fast drums without synth bass.</span>
           </div>
           <div class="slider" id="poly-mix" hidden>
             <div><label for="poly-level">Polyrhythm level</label><output for="poly-level" id="poly-val">65%</output></div>

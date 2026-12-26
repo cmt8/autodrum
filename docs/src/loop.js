@@ -19,6 +19,27 @@ function fundamental(pitch, speed) {
   return hz;
 }
 
+// With no drum transients to mark the rhythm, follow sustained harmony
+// over a half bar. Exclude both edges where the FFT spans two chords.
+function heldPitch({ lowPitch, lowWeight, fps, tuning }, start, stop) {
+  const first = Math.max(0, Math.round(start * fps) + 2);
+  const last = Math.min(lowPitch.length, Math.round(stop * fps) - 1);
+  if (last - first < 4) return null;
+  const score = new Float64Array(12), bend = new Float64Array(12);
+  for (let i = first; i < last; i++) {
+    const key = lowPitch[i] - tuning;
+    const nearest = Math.round(key);
+    const pc = nearest % 12;
+    score[pc] += lowWeight[i];
+    bend[pc] += lowWeight[i] * (key - nearest);
+  }
+  const best = Math.max(...score);
+  const support = best / (last - first);
+  if (support < 0.1) return null;
+  const pc = score.indexOf(best);
+  return { pitch: pc + tuning + bend[pc] / best, strength: clamp(support / 0.45) };
+}
+
 // Track changes that happen between bass attacks. Keep the oscillator in
 // its current octave through vibrato and pitch-class boundaries. A large
 // leap must survive a second analysis frame before we slide to it.
@@ -96,9 +117,19 @@ export function loopBar(loop, { track, grid, map, bar, activity, section, densit
   if (!harmony) return;
   const at = t => clamp(Math.round(t * harmony.fps), 0, harmony.pitch.length - 1);
   const pitchAt = t => harmony.pitch[at(t)];
+  const held = grid.tonal && harmony.lowPitch ? [] : null;
+  if (held) {
+    const middle = beats === 4 ? 2 * division : count;
+    const first = heldPitch(harmony, time(0), time(middle));
+    const second = middle < count ? heldPitch(harmony, time(middle), end) : null;
+    // A decaying chord may disappear under the melody. Only carry its
+    // pitch within this bar, and release it on a clear new low note.
+    held.push(first, first && (!second || second.strength < 0.36) ? first : second);
+  }
   const punches = new Map();
   const insert = (step, accent, upper = false, short = false) => {
     if (step < 0 || step >= count || !live(time(step))) return;
+    if (end - time(step) < 0.068 * speed) return;
     if ((punches.get(step)?.accent || 0) >= accent) return;
     punches.set(step, { step, accent, upper, short });
   };
@@ -109,12 +140,22 @@ export function loopBar(loop, { track, grid, map, bar, activity, section, densit
     const last = beat === beats - 1;
     const motif = ((pick < 4 ? beat : beats - beat - 1) + pick + (phase % 4) * 2) % 4;
     const here = time(start);
-    const change = Math.abs(distance(pitchAt(here + 0.064), pitchAt(here - 0.084))) > 0.86;
+    const change = !held && Math.abs(distance(pitchAt(here + 0.064), pitchAt(here - 0.084))) > 0.86;
     const strong = beat === 0 || (beat === 2 && beats === 4 && !grid.halfTime);
     if (strong || change || (fill && push > 0.47)) {
       insert(start, beat === 0 ? 1 : 0.88);
     }
     if (quiet && !build) continue;
+    if (held) {
+      // Rotate a single answer or a pair of answers every two bars.
+      // The two remaining takes in 3/4 play all upbeats or leave them open.
+      const position = (beat + Math.floor(phase / 2)) % beats;
+      const reply = pick >= 2 * beats ? pick === 2 * beats :
+        position === pick % beats || (pick >= beats && position === (pick + 1) % beats);
+      if (push > 0.31 && reply) insert(start + upbeat, 0.76, !grid.phrased && motif === 3);
+      if (push > 0.61 && motif === 1) insert(start + 2, 0.72, true, true);
+      continue;
+    }
     if (push > 0.16 && (!strong || motif === 0)) {
       const answer = pick >= 4 && motif === 1 && division === 8 ? 6 : upbeat;
       insert(start + answer, 0.82, motif === 0 || motif === 3);
@@ -152,20 +193,30 @@ export function loopBar(loop, { track, grid, map, bar, activity, section, densit
       if (span) stop = Math.min(stop, span[1]);
     }
     if ((stop - start) / speed < 0.035) continue;
-    const t = start + Math.min(0.082, (stop - start) * 0.42);
-    const base = pitchAt(t);
+    const chord = held?.[beats === 4 && step >= 2 * division ? 1 : 0];
+    if (held && !chord) continue;
+    let t = start + Math.min(0.082, (stop - start) * 0.42);
+    // The first few frames under a kick can still belong to the previous
+    // chord. Check the settled pitch after the attack on strong beats.
+    if (!held && step % (2 * division) === 0 && harmony.lowPitch) {
+      const settled = start + Math.min(0.32, map.beat * 0.5, (stop - start) * 0.8);
+      if (settled > t && harmony.strength[at(settled)] > 0.45 &&
+          Math.abs(distance(pitchAt(settled), pitchAt(settled + 0.1))) < 0.6) t = settled;
+    }
+    const base = chord?.pitch ?? pitchAt(t);
     const hz = fundamental(base, speed) * (upper ? 2 : 1);
-    const curve = contour(harmony, start, stop, at(t), hz, upper);
+    const curve = held ? null : contour(harmony, start, stop, at(t), hz, upper);
     const previous = loop.notes.at(-1);
     const join = previous && start - previous.end / sampleRate < 0.087 * speed;
-    const glide = join && Math.abs(previous.to / hz - 1) > 0.02 &&
+    const interval = join ? Math.abs(12 * Math.log2(previous.to / hz)) : 0;
+    const glide = !held && interval > 0.35 && interval < 8.5 && (stop - start) / speed > 0.105 &&
       (upper || fill || (bar + j + take) % 3 === 1);
-    const level = clamp(harmony.strength[at(t)]);
-    const gain = ref * accent * (upper ? 0.74 : 1) * (0.73 + 0.27 * level);
+    const level = chord?.strength ?? clamp(harmony.strength[at(t)]);
+    const gain = ref * accent * (upper ? 0.74 : 1) * (held ? 0.48 + 0.42 * level : 0.73 + 0.27 * level);
     loop.notes.push({
       frame: frame(start), end: frame(stop), bar, step, hz, gain,
       from: glide ? previous.to : hz, to: curve?.at(-1) ?? hz, curve,
-      drive: (quiet ? 0.26 : drop ? 0.60 : 0.46) + 0.06 * (j % 3),
+      drive: (held ? 0.18 : quiet ? 0.26 : drop ? 0.60 : 0.46) + 0.06 * (j % 3),
       slide: !!glide, upper
     });
   }

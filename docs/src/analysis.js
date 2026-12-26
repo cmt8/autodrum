@@ -2,6 +2,7 @@ import { estimateGrid } from './tempo.js';
 import { tracePulse } from './pulse.js';
 import { flatnessMeter, spectralFlux } from './texture.js';
 import { analyzeHarmony } from './harmony.js';
+import { phraseClock } from './phrasing.js';
 
 const clamp = x => Math.max(0, Math.min(1, x));
 const EPS = 1e-8;
@@ -212,17 +213,22 @@ export function analyze(x, sampleRate, progress = () => {}) {
   const energy = levels(rms, level, fps);
   progress(0.72);
   let grid = estimateGrid(events, duration, p => progress(0.72 + 0.45 * (p - 0.72)));
+  const pitched = events.filter(e => e.hat > 0.35 || e.kick * (1 - 0.7 * e.bassNote) > 0.45).length <
+    Math.max(3, 0.14 * duration);
   // Keep the precise, fractional global clock for a clean, stable recording.
   // For ambiguous material, let independent bass and treble rhythms vote.
   if (duration >= 7) {
     const sub = envelope(x, sampleRate, hop, 60, 1.25);
     const shimmer = envelope(x, sampleRate, hop, Math.min(12800, sampleRate * 0.42), 2.38);
     progress(0.91);
-    grid = tracePulse({ grid, sub, shimmer, events, bands, fps, level, duration,
+    grid = tracePulse({ grid, sub, shimmer, events, bands, fps, level, duration, pitched,
       tonalFlux: () => spectralFlux(x, sampleRate, hop, level) });
   }
   progress(0.96);
   const harmony = analyzeHarmony(x, sampleRate, level);
+  if (pitched && !grid.tonal && !grid.points && grid.confidence < 0.55) {
+    grid = phraseClock(harmony, energy, duration) || grid;
+  }
   progress(1);
   return { peaks, events, energy, level, harmony, grid, sampleRate, duration, length: x.length };
 }

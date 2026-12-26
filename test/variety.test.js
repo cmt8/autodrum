@@ -116,7 +116,7 @@ for (const meter of [3, 4]) {
     assert.ok(Math.abs(track.grid.bpm - 75) < 3);
     const pulse = [...track.grid.points, ...track.grid.upbeats];
     for (const t of attacks) assert.ok(pulse.some(p => Math.abs(p - t) < 0.035));
-    for (const style of ['adaptive', 'hyperpop']) {
+    for (const style of ['adaptive', 'hyper']) {
       const { hits } = arrange(track, track.grid, 0.6, { style, poly: 3 });
       assert.ok(hits.some(h => h.instrument === 'snare'));
       assert.ok(hits.some(h => h.instrument === 'kick'));

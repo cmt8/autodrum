@@ -29,7 +29,8 @@ self.onmessage = ({ data }) => {
         ({ channels, rate, kit } = data);
         const result = analyze(downmix(channels), rate, progress => self.postMessage({ id, progress }));
         reply(result, [result.peaks.buffer, result.energy.buffer,
-          result.harmony.pitch.buffer, result.harmony.strength.buffer]);
+          result.harmony.pitch.buffer, result.harmony.strength.buffer,
+          result.harmony.lowPitch.buffer, result.harmony.lowWeight.buffer]);
         break;
       }
       case 'render': {

@@ -7,7 +7,7 @@ import { arrange, DEFAULT_MIX, stepPosition } from '../docs/src/groove.js';
 import { encodeWav, headroom, prepareMix, remixPeaks } from '../docs/src/render.js';
 import { rate, strike } from './fixtures.js';
 
-const hyper = { ...DEFAULT_MIX, style: 'hyperloop' };
+const hyper = { ...DEFAULT_MIX, style: 'hyper' };
 const distance = (a, b) => Math.abs(((a - b + 66) % 12) - 6);
 const pitch = hz => 69 + 12 * Math.log2(hz / 440);
 
@@ -50,7 +50,7 @@ test('low register tracking follows tuning and pitch changes through louder kick
   assert.equal(noteName(130.813), 'C3');
 });
 
-test('Hyperloop follows the moving grid and transposes the bass at every available speed', () => {
+test('Hyper follows the moving grid and transposes the bass at every available speed', () => {
   for (const beats of [3, 4]) for (const triplets of [false, true]) {
     const track = trackOf(beats, triplets);
     assert.equal(arrange(track, track.grid, 0.6).loop, null);
@@ -72,14 +72,12 @@ test('Hyperloop follows the moving grid and transposes the bass at every availab
   }
 });
 
-test('eight repeatable takes vary only the bass part, leaving the Hyperpop kit in place', () => {
+test('eight repeatable takes vary only the bass part, leaving the Hyper kit in place', () => {
   const track = trackOf();
   const create = take => arrange(track, track.grid, 0.6, { ...hyper, take });
   const original = create(0);
-  const pop = arrange(track, track.grid, 0.6, { ...hyper, style: 'hyperpop' });
-  assert.equal(pop.loop, null);
-  assert.deepEqual(pop.hits, original.hits);
-  assert.deepEqual(pop.map, original.map);
+  const silent = arrange(track, track.grid, 0.6, { ...hyper, bassLevel: 0 });
+  assert.deepEqual(silent, original);
   const rhythms = new Set();
   for (let take = 0; take < 8; take++) {
     const { loop, hits } = create(take);
@@ -120,7 +118,7 @@ const empty = { notes: [], pumps: [] };
 const single = { frame: 0, end: rate, from: 55, hz: 55, to: 55, gain: 0.45, drive: 0.8, slide: false };
 const energy = x => x.reduce((sum, v) => sum + v * v, 0) / x.length;
 
-test('the fast modes never rewrite the recording, even with legacy Chaos options', () => {
+test('Hyper never rewrites the recording, even with legacy Chaos options', () => {
   const track = trackOf(4, false, 4);
   const left = tone(55, Math.round(track.length / 1.2));
   const right = tone(125, left.length, Math.PI / 3);

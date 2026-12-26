@@ -1,5 +1,4 @@
 const shapes = {
-  infinity: '<path d="M9.4 8.8C8.2 7.6 7.3 7 5.9 7a5 5 0 0 0 0 10C10.9 17 13 7 18 7a5 5 0 0 1 0 10c-1.5 0-2.5-.6-3.7-2" stroke-width="2.6"/>',
   shuffle: '<path d="M3 6h2c5.8 0 7.2 12 13 12h3m-3-3 3 3-3 3M3 18h2c2 0 3.3-1.2 4.9-3.6M14.1 9.6C15.7 7.2 17 6 19 6h2m-3-3 3 3-3 3"/>',
   synth: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 11v8m4-8v8m4-8v8m4-8v8M2 10h20M6 7.5h.01M9 7.5h.01M16 7.5h2"/>',
   groove: '<path d="M3 16v-5m4.5 9V4M12 16V8m4.5 11V5m4.5 9v-4" stroke-width="2.4"/>',

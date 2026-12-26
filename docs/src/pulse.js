@@ -1,6 +1,6 @@
 // The onset envelopes in this module use analysis frames (~5 ms).
 // The externally visible grid always uses seconds.
-import { tripleCycle } from './tempo.js';
+import { bestPhase, tripleCycle } from './tempo.js';
 
 const clamp = x => Math.max(0, Math.min(x, 1));
 const beatWeights = [0.36, 0.34, 0.1, 0.2];
@@ -117,7 +117,12 @@ function recurrence({ low, high, combo }, fps, grid) {
   }
   const original = score(base);
   const override = best > Math.max(0.13, original + 0.078 + 0.13 * grid.confidence) && grid.confidence < 0.73;
-  return { lag: override ? lag : base, best, override };
+  // A straight sixteenth-note pattern can also be counted in groups
+  // of three. Test the four-subdivision clock only if the independent
+  // percussion envelopes favor it over a weak global estimate.
+  const regroup = grid.bpm >= 102 && !grid.halfTime && grid.beatsPerBar !== 3 &&
+    grid.confidence < 0.55 && score(base * 4 / 3) > Math.max(0.3, original + 0.085, best * 0.96);
+  return { lag: override ? lag : base, best, override, regroup };
 }
 
 // Fast offbeat hats can outvote a second kick in a close double. In busy
@@ -423,10 +428,62 @@ function steady(beats, grid) {
   return aligned >= 0.87 * active;
 }
 
+// A busy eighth-note line can be the strongest clock in the recording.
+// Only halve it when the low accents and the snare attacks both describe
+// the slower groove. A fast kick/snare alternation fails the offbeat test.
+function slowerGroove(beats, grid) {
+  if (grid.bpm < 152 || grid.halfTime || grid.beatsPerBar === 3 || beats.length < 32) return null;
+  const phases = Array.from({ length: 8 }, (_, j) => {
+    const list = beats.filter((_, i) => i % 8 === j);
+    const average = key => list.reduce((sum, b) => sum + b[key], 0) / list.length;
+    const crack = average('crack');
+    return { bass: average('bass'), crack, hit: average('pulse') + 0.65 * crack };
+  });
+  let winner = -1, best = 0;
+  for (let i = 0; i < 8; i++) {
+    const at = j => phases[(i + j) % 8];
+    const off = (at(1).hit + at(3).hit + at(5).hit + at(7).hit) / 4;
+    const snap = Math.min(at(2).hit, at(6).hit);
+    const bass = (at(0).bass + at(4).bass - at(2).bass - at(6).bass) / 2;
+    // A true fast backbeat can have a simultaneous kick on alternate
+    // snares. Halving that pattern would turn a snare into every downbeat.
+    const kickCrack = (at(0).crack + at(4).crack) / 2;
+    if (Math.min(at(2).crack, at(6).crack) < 1.25 * kickCrack + 0.03) continue;
+    if (snap < Math.max(0.32, 1.26 * off + 0.04) || bass < 0.11) continue;
+    const score = snap - off + bass + 0.4 * at(0).bass;
+    if (score > best) { winner = i; best = score; }
+  }
+  if (winner < 0) return null;
+  const bpm = grid.bpm / 2;
+  const bar = 240 / bpm;
+  return { ...grid, bpm, anchor: (beats[winner].time + bar) % bar };
+}
+
+// With periodic pitched attacks, bright notes may repeat on *every* beat.
+// The arrival of a new low note is a better cue to beat one in that case.
+function lowArrivals(bands, level) {
+  const rise = new Float32Array(bands[0].length);
+  for (const band of bands.slice(0, 2)) {
+    const before = mean(band, 17, 0), after = mean(band, 0, 17);
+    for (let i = 1; i < rise.length - 1; i++) {
+      rise[i] += clamp((after[i + 1] - 0.9 * before[i - 1]) / level);
+    }
+  }
+  return rise;
+}
+
+function lowAccentPhase(beats, rise, meter) {
+  const scores = new Float64Array(meter);
+  for (const [i, b] of beats.entries()) {
+    scores[i % meter] += rise[b.frame] + 0.2 * b.pulse;
+  }
+  return scores.indexOf(Math.max(...scores));
+}
+
 // A steady recording can still have a spoken intro, extended breakdown
 // or a repeated three-beat accent. Measure these on the fractional clock
 // itself, even if the loudest hi-hat falls on the intervening eighth.
-function steadyGrid(input, f, body, bodyLevel) {
+function steadyGrid(input, f, body, bodyLevel, requireBackbeat = false) {
   const { grid, duration, events, fps } = input;
   const interval = 60 / grid.bpm;
   const meter = grid.beatsPerBar || 4;
@@ -438,6 +495,17 @@ function steadyGrid(input, f, body, bodyLevel) {
     beats.push({ time, frame, pulse: f.pulse[frame] || 0 });
   }
   beatEvidence(beats, events, body, bodyLevel, f, interval * fps);
+  const slower = slowerGroove(beats, grid);
+  if (requireBackbeat && !slower) return null;
+  if (slower) {
+    const result = steadyGrid({ ...input, grid: slower }, f, body, bodyLevel);
+    // Keep the opening pickup clear until the first confirmed kick.
+    const first = beats.find(b => b.bass >= 0.45);
+    if (result.spans.length && first && first.time < Math.min(12 * interval, result.spans[0][1])) {
+      result.spans[0][0] = Math.max(result.spans[0][0], first.time - 0.05);
+    }
+    return result;
+  }
   const assignments = meter === 3 ? tripleRoles(beats, 0, grid.backbeat) : roles(beats, 0, grid.halfTime);
   for (const b of beats) {
     b.evidence = Math.max(b.evidence, b.bass, b.snare * 0.8);
@@ -590,12 +658,23 @@ export function tracePulse(input) {
     if (tonal.tonal) return tonal;
   }
   if (weakPulse || events.length < 12) return grid;
-  const beats = follow(f, fps, r.lag, trackingClock(f, bands[0], r.lag));
-  if (beats.length < 8) return grid;
-  const triplets = subdivisions(beats, f.air);
   const body = bands[1];
   const bodyLevel = body.slice().sort()[Math.floor(body.length * 0.99)] || 1;
-  if (!triplets && !r.override && grid.confidence >= 0.5 && steady(beats, grid)) {
+  const pitched = input.pitched && r.best >= 0.2;
+  if (!pitched && r.regroup) {
+    // Probe eighths on the alternate clock. Both kick and snare contrasts
+    // must survive the same test as an apparent double-time recording.
+    const bpm = grid.bpm * 0.75;
+    const probe = { ...grid, bpm: 2 * bpm, anchor: bestPhase(events, bpm).anchor };
+    const result = steadyGrid({ ...input, grid: probe }, f, body, bodyLevel, true);
+    if (result) return result;
+  }
+  const rise = pitched ? lowArrivals(bands, input.level) : null;
+  const clock = trackingClock(f, bands[0], r.lag);
+  const beats = follow(f, fps, r.lag, rise ? clock.map((v, i) => v + 0.2 * rise[i]) : clock);
+  if (beats.length < 8) return grid;
+  const triplets = subdivisions(beats, f.air);
+  if (!pitched && !triplets && !r.override && grid.confidence >= 0.5 && steady(beats, grid)) {
     return steadyGrid(input, f, body, bodyLevel);
   }
   stabilize(beats, f, fps, r.lag);
@@ -608,10 +687,11 @@ export function tracePulse(input) {
   const triple = tripleCycle(kicks, snares, beats.length / 3);
   const meter = triple ? 3 : 4;
   let halfTime = !triple && grid.halfTime && !r.override;
-  const phase = triple?.phase ?? findStart(beats, halfTime);
-  if (!triple) halfTime ||= halfTimeAccent(beats, phase);
-  const assignments = triple ? tripleRoles(beats, phase, triple.backbeat) : roles(beats, phase, halfTime);
-  alignBackbeats(beats, assignments, f, fps, r.lag);
+  const phase = pitched ? lowAccentPhase(beats, rise, meter) :
+    triple?.phase ?? findStart(beats, halfTime);
+  if (!triple && !pitched) halfTime ||= halfTimeAccent(beats, phase);
+  const assignments = pitched ? null : triple ? tripleRoles(beats, phase, triple.backbeat) : roles(beats, phase, halfTime);
+  if (!pitched) alignBackbeats(beats, assignments, f, fps, r.lag);
 
   // Several "snares" on practically every beat usually indicate distorted
   // vocals. Require corroboration in the upper band to treat them as drums.
@@ -627,7 +707,7 @@ export function tracePulse(input) {
 
   const lag = r.lag / fps;
   const spans = regions(beats, lag);
-  const protectedTimes = protectedHits(f.air, events, body, bodyLevel, fps);
+  const protectedTimes = pitched ? undefined : protectedHits(f.air, events, body, bodyLevel, fps);
   // Pad a partial first or last bar. There is one extra point at the end
   // so every beat has two endpoints for interpolating its subdivisions.
   const points = [];
@@ -641,11 +721,15 @@ export function tracePulse(input) {
     points.push(t);
     if (t >= duration - 0.04 && (i - first) % meter === 0) break;
     const b = beats[i];
-    accents.push({ role: assignments[i] || 0, bass: b?.bass || 0, bright: b?.bright || 0,
+    if (assignments) accents.push({ role: assignments[i] || 0, bass: b?.bass || 0, bright: b?.bright || 0,
       crack: b?.crack || 0 });
   }
   const anchor = points.find((t, i) => i % meter === 0 && t >= (spans[0]?.[0] ?? -0.05)) ?? beats[phase].time;
   const confidence = clamp(Math.max(grid.confidence, r.best * 1.7));
+  if (pitched) return {
+    bpm: Math.round(60 / lag * 1000) / 1000, anchor, halfTime: false, confidence, beatsPerBar: meter,
+    points: Float64Array.from(points), triplets, spans, tonal: true
+  };
   return {
     bpm: Math.round(60 / lag * 1000) / 1000, anchor, halfTime, confidence, beatsPerBar: meter,
     points: Float64Array.from(points), accents, triplets, spans, protectedTimes

@@ -177,7 +177,15 @@ export function analyzeHarmony(pcm, sampleRate, level) {
   const { votes, prior, root } = pitchVotes(frames, tuning);
   const path = trace(votes, prior, root);
   const pitch = new Float32Array(path.length), strength = new Float32Array(path.length);
+  const lowPitch = new Float32Array(path.length), lowWeight = new Float32Array(path.length);
   for (let i = 0; i < path.length; i++) {
+    // Save the lowest stable partial separately. A quiet instrument may
+    // carry the harmony even when a much louder melody wins the pitch path.
+    const low = frames[i].find(p => p.confidence >= 0.075 && p.frequency < 260);
+    if (low) {
+      lowPitch[i] = low.pitch;
+      lowWeight[i] = (0.5 + 0.5 * low.confidence) * Math.min(1, (160 / low.frequency) ** 2);
+    }
     // Retain real bends and vibrato in a clear fundamental. In dense
     // or noisy passages defer to the track's tuning and the stable path.
     const target = path[i] + tuning;
@@ -194,5 +202,5 @@ export function analyzeHarmony(pcm, sampleRate, level) {
     pitch[i] = target + sum / (weight + 0.045);
     strength[i] = Math.min(1, votes[i * 12 + path[i]]);
   }
-  return { pitch, strength, fps: FPS, tuning, root };
+  return { pitch, strength, lowPitch, lowWeight, fps: FPS, tuning, root };
 }

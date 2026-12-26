@@ -6,7 +6,7 @@ import { encodeWav, headroom, prepareMix, renderDrums } from '../docs/src/render
 import { playbackHits, speedUp } from '../docs/src/resample.js';
 import { rate, kit, pulseTrain } from './fixtures.js';
 
-const hyper = { ...DEFAULT_MIX, style: 'hyperpop' };
+const hyper = { ...DEFAULT_MIX, style: 'hyper' };
 const primary = hit => hit.instrument !== 'perc';
 
 function clockTrack(beats, triplets = false) {
@@ -19,7 +19,7 @@ function clockTrack(beats, triplets = false) {
   };
 }
 
-test('Hyperpop follows the same accents, uses finer rolls and protects strong original snares', () => {
+test('Hyper follows the same accents, uses finer rolls and protects strong original snares', () => {
   const track = analyze(pulseTrain({ bpm: 120, bars: 8, offset: 0.1 }), rate);
   const normal = arrange(track, track.grid, 0.6);
   const fast = arrange(track, track.grid, 0.6, hyper);

@@ -1,4 +1,4 @@
-import { hyperpopBar, crossRhythm } from './styles.js';
+import { hyperBar, crossRhythm } from './styles.js';
 import { finishLoop, loopBar, newLoop } from './loop.js';
 
 export const DRUMS = ['snare', 'kick', 'hat'];
@@ -6,8 +6,7 @@ export const DEFAULT_MIX = Object.freeze({
   volume: 0.75, intensity: 0.6, style: 'adaptive', speed: 1.2, poly: 0, polyLevel: 0.65,
   bassLevel: 0.75, take: 0
 });
-// Both faster modes use the same drum arrangement and playback clock.
-export const isHyper = style => style === 'hyperloop' || style === 'hyperpop';
+export const isHyper = style => style === 'hyper';
 export const playbackSpeed = mix => isHyper(mix.style) ? mix.speed || 1.2 : 1;
 
 const limit = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
@@ -131,7 +130,7 @@ function windowOf(events, start, end) {
 
 // Estimate the local push/pull and swing from strong accents over three bars.
 // A manual anchor is literal. Only tightly clustered offbeats imply swing.
-function pulse(events, start, beat, automatic) {
+function pulse(events, start, beat, automatic, hyper) {
   const errors = [], upbeats = [];
   for (const e of events) {
     if (e.strength < 1.04) continue;
@@ -142,7 +141,8 @@ function pulse(events, start, beat, automatic) {
     if (fraction > 0.39 && fraction < 0.71) upbeats.push(fraction);
   }
   let shift = automatic && errors.length >= 4 ? quantile(errors, 0.5, 0) : 0;
-  shift = Math.abs(shift) < 0.009 ? 0 : limit(shift, -0.055, 0.055);
+  const maxShift = hyper ? 0.016 : 0.055;
+  shift = Math.abs(shift) < 0.009 ? 0 : limit(shift, -maxShift, maxShift);
   let swing = 0;
   if (upbeats.length >= 5) {
     const center = quantile(upbeats, 0.5, 0.5);
@@ -209,12 +209,12 @@ function arrangeBar(track, grid, map, section, bar, intensity, hits, last, loop)
   const start = beatAt(map, beats * bar);
   const local = windowOf(events, start - map.bar, start + 2 * map.bar);
   const { ref: base, activity } = reference(track, section, bar, local, intensity);
-  const ref = base * (grid.tonal && !hyper ? 0.76 : 1);
+  const ref = base * (grid.phrased ? 0.57 + 0.21 * Math.min(1, activity) : grid.tonal ? 0.8 : 1);
   if (activity < 0.055) return;
   const division = map.division;
   const at = map.points ? step => trackedSlot(map, bar, step) :
-    grid.triplets ? step => start + step * map.beat / 3 :
-      pulse(local, start, map.beat, grid === track.grid || grid.nudge != null);
+    grid.triplets || grid.phrased ? step => start + step * map.beat / division :
+      pulse(local, start, map.beat, grid === track.grid || grid.nudge != null, hyper);
   const slots = Array.from({ length: beats * division }, (_, step) => readSlot(local, at(step), map.beat));
   if (grid.protectedTimes?.length) {
     const times = grid.protectedTimes;
@@ -250,7 +250,7 @@ function arrangeBar(track, grid, map, section, bar, intensity, hits, last, loop)
     }
   }
   const used = new Set();
-  const density = intensity * limit(0.57 + 0.59 * activity) * (grid.tonal && !hyper ? 0.82 : 1);
+  const density = intensity * limit(0.57 + 0.59 * activity) * (grid.phrased ? 0.57 : grid.tonal ? 0.82 : 1);
   const busy = slots.filter(s => s.hat > 0.55 || s.kick > 0.55 || s.snare > 0.55).length;
   const planned = [];
   const audible = (time, instrument) => {
@@ -272,7 +272,7 @@ function arrangeBar(track, grid, map, section, bar, intensity, hits, last, loop)
     // A smeared bass tail or an isolated syllable is a poor timing reference.
     const tolerance = instrument === 'snare' && role === 'backbeat' ? 0.033 :
       instrument === 'kick' && existing > 0.42 && !(slot.bright > 0.45) ? 0.024 : 0.012;
-    const close = !map.points || Math.abs(offset - slot.at) <= tolerance;
+    const close = !grid.tonal && ((!map.points && !hyper) || Math.abs(offset - slot.at) <= tolerance);
     const time = Math.max(0, support && close ? offset : slot.at);
     if (slot.at < -0.035 || !audible(time, instrument)) return;
     if (instrument === 'snare' && slot.clearance < 0.58) return;
@@ -373,13 +373,14 @@ function arrangeBar(track, grid, map, section, bar, intensity, hits, last, loop)
     const frame = Math.round(time * sampleRate);
     planned.push({ frame, instrument, bar, step, gain: ref * weight, role, voice, support: false });
   };
-  if (hyper) hyperpopBar({ map, bar, density, activity, slots, end, add, planned,
+  if (hyper) hyperBar({ map, grid, bar, density, activity, slots, end, add, planned,
     protectedTimes: grid.protectedTimes, local, sampleRate });
   if (loop) loopBar(loop, { track, grid, map, bar, activity, section, density, ref, slots, end, planned, audible });
   if (map.poly) crossRhythm({ map, bar, density, add, beat: i => beatAt(map, beats * bar + i) });
   // Check spacing in time order (priority order above is intentionally different).
   for (const h of planned.sort((a, b) => a.frame - b.frame)) {
-    const spacing = hyper ? (h.instrument === 'kick' ? 0.062 : 0.023) : h.instrument === 'hat' ? 0.052 : 0.086;
+    const spacing = hyper ? (h.instrument === 'kick' ? 0.062 : h.instrument === 'snare' ? 0.044 : 0.033) :
+      h.instrument === 'hat' ? 0.052 : 0.086;
     if (h.frame - last[h.instrument] < sampleRate * spacing * speed) continue;
     last[h.instrument] = h.frame;
     hits.push(h);
@@ -398,7 +399,7 @@ export function arrange(track, grid, intensity, options = DEFAULT_MIX) {
   const hits = [];
   const last = { snare: -Infinity, hat: -Infinity, kick: -Infinity, perc: -Infinity };
   const section = songContext(track, map);
-  const loop = options.style === 'hyperloop' ? newLoop(options.take ?? DEFAULT_MIX.take) : null;
+  const loop = map.hyper ? newLoop(options.take ?? DEFAULT_MIX.take) : null;
   for (let i = 0; i < map.count; i++) arrangeBar(track, grid, map, section, i, intensity, hits, last, loop);
   if (map.hyper) map.division *= 2;
   const delta = Math.round((grid.nudge || 0) * track.sampleRate);
