@@ -48,7 +48,7 @@ function voice(note, start, end, rate, source, bass, pump) {
   const length = end - start;
   if (length <= 1) return;
   const duration = length / rate;
-  const slide = Math.min(0.083, duration * 0.43);
+  const slide = Math.min(0.034, duration * 0.2);
   const release = Math.min(0.046, duration * 0.32);
   const attack = Math.min(0.006, duration * 0.16);
   const count = Math.ceil(length / CONTROL);

@@ -108,7 +108,7 @@ export function tripleCycle(kicks, snares, bars) {
 
 // Align the most plausible beat one. Bass attacks favor the one and three,
 // backbeats favor two and four. Offbeats are credited at a lower weight.
-function bestPhase(events, bpm) {
+export function bestPhase(events, bpm) {
   const beat = 60 / bpm;
   const size = BINS * 4;
   const pulse = new Float64Array(size);

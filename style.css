@@ -355,14 +355,14 @@ progress::-webkit-progress-value { background:var(--accent); border-radius:6px }
 
 /* Compact the spacing before moving controls to a second line. */
 @media(min-width:801px) {
-  .has-poly .sliders,.hyperloop .sliders { gap:8px }
-  .hyperloop .has-poly .slider { display:grid; grid-template-columns:108px minmax(0,1fr) 34px; align-items:center; gap:9px }
-  .hyperloop .has-poly .slider>div { display:contents }
-  .hyperloop .has-poly .slider label { font-size:13px }
-  .hyperloop .has-poly output { grid-column:3; grid-row:1; font-size:12px; text-align:right }
-  .hyperloop .has-poly .slider input { grid-column:2; grid-row:1 }
-  .hyperloop .has-poly .sliders { gap:18px; padding-top:6px }
-  .hyperloop .has-poly { padding-block:clamp(18px,3vh,38px) clamp(20px,3vh,46px) }
+  .has-poly .sliders,.hyper .sliders { gap:8px }
+  .hyper .has-poly .slider { display:grid; grid-template-columns:108px minmax(0,1fr) 34px; align-items:center; gap:9px }
+  .hyper .has-poly .slider>div { display:contents }
+  .hyper .has-poly .slider label { font-size:13px }
+  .hyper .has-poly output { grid-column:3; grid-row:1; font-size:12px; text-align:right }
+  .hyper .has-poly .slider input { grid-column:2; grid-row:1 }
+  .hyper .has-poly .sliders { gap:18px; padding-top:6px }
+  .hyper .has-poly { padding-block:clamp(18px,3vh,38px) clamp(20px,3vh,46px) }
 }
 @media(min-width:801px) and (max-height:820px) {
   .head-inner { padding-top:26px }
@@ -375,14 +375,14 @@ progress::-webkit-progress-value { background:var(--accent); border-radius:6px }
   .style-buttons button { height:50px }
   footer { padding-block:12px 18px }
   .patterns { gap:5px }
-  .hyperloop .has-poly .sliders { gap:14px }
+  .hyper .has-poly .sliders { gap:14px }
 }
 @media(min-width:801px) and (max-height:750px) {
   .head-inner { padding-top:21px }
   .deck { margin-block:29px 22px }
-  .hyperloop .has-poly { padding-block:16px 15px }
-  .has-poly .patterns,.hyperloop .patterns { gap:2px }
-  .hyperloop .has-poly .sliders { gap:12px }
+  .hyper .has-poly { padding-block:16px 15px }
+  .has-poly .patterns,.hyper .patterns { gap:2px }
+  .hyper .has-poly .sliders { gap:12px }
   footer { padding-block:8px 12px }
 }
 @media(max-width:1090px) {
@@ -411,7 +411,7 @@ progress::-webkit-progress-value { background:var(--accent); border-radius:6px }
   #polyrhythm { font-size:13px; gap:8px }
   .cross-picker { gap:8px }
   .arranger { gap:7px }
-  .hyperloop .has-poly .slider { grid-template-columns:107px minmax(0,1fr) 30px; column-gap:7px }
+  .hyper .has-poly .slider { grid-template-columns:107px minmax(0,1fr) 30px; column-gap:7px }
 }
 @media(min-width:801px) and (max-width:925px) {
   .deck { grid-template-areas:"disc title" "disc advice" "disc wave" "transport transport"; row-gap:0 }
@@ -423,7 +423,7 @@ progress::-webkit-progress-value { background:var(--accent); border-radius:6px }
   .rack { grid-template-columns:minmax(0,1.7fr) minmax(247px,1fr); gap:34px }
   .style-buttons { gap:15px }
   .style-buttons button { font-size:14px }
-  .hyperloop .has-poly .slider label { font-size:12px }
+  .hyper .has-poly .slider label { font-size:12px }
   .steps { height:26px }
 }
 @media(max-width:800px) {
@@ -455,7 +455,7 @@ progress::-webkit-progress-value { background:var(--accent); border-radius:6px }
   .style-picker { display:contents }
   .arranger { flex-wrap:wrap; gap:12px; border:none }
   .style-buttons { flex:1 0 100%; justify-content:space-between; gap:8px; border-bottom:1px solid var(--rule) }
-  .style-buttons button { height:51px; gap:8px; font-size:16px }
+  .style-buttons button { flex:1; justify-content:center; height:51px; gap:8px; font-size:16px }
   .style-buttons .glyph { width:19px }
   .cross-picker { margin-left:auto; min-height:34px }
   .rack { display:block; padding-block:22px 26px }
@@ -534,7 +534,7 @@ progress::-webkit-progress-value { background:var(--accent); border-radius:6px }
   .style-buttons { gap:6px }
   .arranger { gap:10px 7px }
   .cross-picker,#polyrhythm { gap:7px }
-  .hyperloop:has(#polyrhythm[aria-checked=true]) .poly-label { display:none }
+  .hyper:has(#polyrhythm[aria-checked=true]) .poly-label { display:none }
   #section-label { margin-left:3px; font-size:10px }
   .bar-select { gap:0 }
   #bar-label { font-size:11px; min-width:76px }
@@ -557,7 +557,7 @@ progress::-webkit-progress-value { background:var(--accent); border-radius:6px }
   .style-buttons button { font-size:13px }
   .style-buttons .glyph { width:15px }
   #polyrhythm { font-size:12px }
-  .hyperloop .poly-label { display:none }
+  .hyper .poly-label { display:none }
   #section-label { display:none }
   #bar-label { min-width:66px }
   .bar-select .icon { width:26px }
